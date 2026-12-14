@@ -38,6 +38,10 @@ internal static partial class GoDurationHelper
         return value;
     }
 
+    internal static long Nanoseconds(string validatedDuration) =>
+        TryParseDuration(validatedDuration, out long value) ? value
+            : throw new InvalidOperationException("时长未经有效校验。");
+
     private static bool TryParseDuration(string value, out long result, bool allowDays = false)
     {
         result = 0;

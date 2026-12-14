@@ -1,4 +1,7 @@
+using System.Text.Json;
 using BoxForge.Engine;
+using BoxForge.Helpers;
+using BoxForge.Models;
 using Microsoft.Extensions.Logging;
 
 namespace BoxForge.Workflows;
@@ -9,6 +12,8 @@ internal sealed partial class OutputTransaction : IDisposable
     private readonly ILogger logger;
     private readonly Action<string, string> moveDirectory;
     private string? stagingDirectory;
+    private readonly HashSet<string> previous = new(PathComparer);
+    private readonly List<string> retained = [];
     private bool hasChanges;
     private readonly Dictionary<string, ConversionArtifact> artifacts = new(PathComparer);
 
@@ -26,6 +31,54 @@ internal sealed partial class OutputTransaction : IDisposable
         stagingDirectory = Path.Combine(
             outputParent,
             $".{Path.GetFileName(outputDirectory)}.boxforge-{Guid.NewGuid():N}");
+    }
+
+    public int Created { get; private set; }
+    public int Removed => previous.Count;
+
+    public bool InspectExisting(IReadOnlyList<TargetPlatform> platforms, CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(outputDirectory)) return true;
+        var selected = platforms.Select(p => p.ToString()).ToHashSet(PathComparer);
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false };
+        foreach (var entry in new DirectoryInfo(outputDirectory).EnumerateFileSystemInfos("*", options))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string path = Path.GetRelativePath(outputDirectory, entry.FullName);
+            bool link = (entry.Attributes & FileAttributes.ReparsePoint) != 0;
+            if (!link && entry is DirectoryInfo) continue;
+            if (link || path.Split(Path.DirectorySeparatorChar) is not [var name, var platform, "config.json"]
+                || !ConfigurationNameValidator.IsValid(name) || !Enum.IsDefined(typeof(TargetPlatform), platform)
+                || (selected.Contains(platform) && !LooksGenerated(entry.FullName)))
+            {
+                LogUnmanagedEntry(logger, path);
+                return false;
+            }
+            if (selected.Contains(platform)) previous.Add(path);
+            else retained.Add(path);
+        }
+        return true;
+    }
+
+    // The path alone is not enough to claim a hand-written config.json.
+    private static bool LooksGenerated(string file)
+    {
+        using var stream = File.OpenRead(file);
+        try
+        {
+            using var document = JsonDocument.Parse(stream);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("experimental", out var experimental)
+                && experimental.ValueKind == JsonValueKind.Object
+                && experimental.TryGetProperty("cache_file", out var cache)
+                && cache.ValueKind == JsonValueKind.Object
+                && cache.TryGetProperty("cache_id", out var id) && id.ValueKind == JsonValueKind.String
+                && id.GetString() is { Length: 64 } hash && hash.All(Uri.IsHexDigit);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     public async Task<bool> StageAsync(
@@ -54,6 +107,7 @@ internal sealed partial class OutputTransaction : IDisposable
                 await File.ReadAllTextAsync(existingFile, cancellationToken),
                 artifact.Content,
                 StringComparison.Ordinal);
+        if (!previous.Remove(relativePath)) Created++;
         artifacts[relativePath] = artifact;
         hasChanges |= changed;
         return changed;
@@ -63,7 +117,7 @@ internal sealed partial class OutputTransaction : IDisposable
     {
         string staging = stagingDirectory ?? throw new ObjectDisposedException(nameof(OutputTransaction));
         cancellationToken.ThrowIfCancellationRequested();
-        if (!hasChanges && HaveSameFileSet())
+        if (!hasChanges && Removed == 0)
         {
             return;
         }
@@ -74,6 +128,13 @@ internal sealed partial class OutputTransaction : IDisposable
             Directory.CreateDirectory(staging);
         else
             Directory.CreateDirectory(staging, PrivateDirectoryMode);
+        foreach (string path in retained)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string stagedFile = Path.Combine(staging, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(stagedFile)!);
+            File.Copy(Path.Combine(outputDirectory, path), stagedFile);
+        }
         foreach (var (relativePath, artifact) in artifacts)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -205,11 +266,8 @@ internal sealed partial class OutputTransaction : IDisposable
         Directory.Delete(directory, recursive: true);
     }
 
-    private bool HaveSameFileSet() => Directory.Exists(outputDirectory)
-        && artifacts.Keys.Order(PathComparer).SequenceEqual(Directory
-            .EnumerateFiles(outputDirectory, "*", SearchOption.AllDirectories)
-            .Select(path => Path.GetRelativePath(outputDirectory, path))
-            .Order(PathComparer), PathComparer);
+    [LoggerMessage(23, LogLevel.Error, "输出目录含非生成文件或链接 {Path}，已停止替换。请分开存放配置产物和运行状态。")]
+    private static partial void LogUnmanagedEntry(ILogger logger, string path);
 
     private const UnixFileMode PrivateDirectoryMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 

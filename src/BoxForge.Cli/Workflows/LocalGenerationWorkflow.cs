@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using BoxForge.Engine;
 using BoxForge.Exceptions;
@@ -28,13 +30,15 @@ public sealed partial class LocalGenerationWorkflow(
             return new LocalGenerationSummary(0, 0, 1);
         }
 
-        InputDiscovery? input = InputDiscovery.Find(request.InputDirectory, request.OutputDirectory, logger);
+        InputDiscovery? input = InputDiscovery.Find(request.InputDirectory, request.OutputDirectory, logger, request.ProfilePath);
         if (input is null)
         {
             return new LocalGenerationSummary(0, 0, 1);
         }
 
         using var output = new OutputTransaction(input.OutputDirectory, logger);
+        if (!output.InspectExisting(request.Platforms, cancellationToken))
+            return new LocalGenerationSummary(0, 0, 1);
         var changedItems = new List<(string ConfigName, TargetPlatform Platform)>();
         int skipped = 0;
         int failed = 0;
@@ -95,6 +99,8 @@ public sealed partial class LocalGenerationWorkflow(
                 TargetPlatform platform = artifact.Platform;
                 try
                 {
+                    if (request.CorePath is { } core)
+                        await CheckWithCoreAsync(core, artifact.Content, cancellationToken);
                     if (await output.StageAsync(configName, artifact, cancellationToken))
                     {
                         changedItems.Add((configName, platform));
@@ -126,7 +132,47 @@ public sealed partial class LocalGenerationWorkflow(
             LogGenerated(logger, item.ConfigName, item.Platform);
         }
 
-        return new LocalGenerationSummary(changedItems.Count, skipped, 0);
+        return new LocalGenerationSummary(changedItems.Count, skipped, 0) { Created = output.Created, Removed = output.Removed };
+    }
+
+    private static async Task CheckWithCoreAsync(string path, string content, CancellationToken cancellationToken)
+    {
+        var start = new ProcessStartInfo(Path.GetFullPath(path))
+        {
+            ArgumentList = { "check", "-c", "stdin" },
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardInputEncoding = new UTF8Encoding(false)
+        };
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        using var core = Process.Start(start) ?? throw new InvalidOperationException("无法启动 sing-box check。");
+        // Core diagnostics may contain credentials. Drain both pipes without logging their contents.
+        Task stdout = core.StandardOutput.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
+        Task stderr = core.StandardError.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None);
+        try
+        {
+            await core.StandardInput.WriteAsync(content.AsMemory(), timeout.Token);
+            await core.StandardInput.DisposeAsync();
+            await core.WaitForExitAsync(timeout.Token);
+            if (core.ExitCode != 0)
+                throw new InvalidOperationException($"sing-box check 失败，退出码 {core.ExitCode}。为保护凭据已隐藏核心输出。");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("sing-box check 超过 30 秒。");
+        }
+        finally
+        {
+            if (!core.HasExited)
+            {
+                core.Kill(entireProcessTree: true);
+                await core.WaitForExitAsync(CancellationToken.None);
+            }
+            await Task.WhenAll(stdout, stderr);
+        }
     }
 
     [LoggerMessage(1, LogLevel.Error, "输入目录和输出目录不能为空。")]

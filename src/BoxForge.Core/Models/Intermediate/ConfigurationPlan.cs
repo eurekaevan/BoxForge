@@ -119,9 +119,10 @@ internal sealed record ConfigurationPlan(
             }
         }
         var resolvers = Dns.Resolvers.Select(resolver => resolver.Name).ToHashSet(StringComparer.Ordinal);
+        string control = Route.DefaultDomainResolver.Server;
         ValidateResolver(DirectResolver, "plan.direct_resolver");
         Require(resolvers, DirectResolver.Server, "IR006", "plan.direct_resolver.server");
-        if (DirectResolver != new DomainResolverPlan(SingboxTags.DirectAliDns, AddressFamily, true, true))
+        if (DirectResolver != new DomainResolverPlan(control, AddressFamily, true, true))
             diagnostics.Add(new("IR011", "plan.direct_resolver", "直连解析器必须保留平台地址族限制并优先 IPv4。"));
         ValidateResolver(Route.DefaultDomainResolver, "plan.route.default_domain_resolver");
         Require(resolvers, Route.DefaultDomainResolver.Server, "IR006", "plan.route.default_domain_resolver");
@@ -143,10 +144,11 @@ internal sealed record ConfigurationPlan(
             ProxyNode node = Nodes[index];
             if (AddressFamily == AddressFamilyPolicy.DualStack && node.AddressFamily == AddressFamilyPolicy.Ipv4Only
                 && (!NodeResolvers.TryGetValue(node.Name, out var binding)
-                    || binding != new DomainResolverPlan(SingboxTags.DirectAliDns, AddressFamilyPolicy.Ipv4Only, true)))
+                    || binding != new DomainResolverPlan(control, AddressFamilyPolicy.Ipv4Only, true)))
                 diagnostics.Add(new("IR011", $"plan.nodes[{index}].domain_resolver", "来源 IPv4 限制必须绑定独立的 IPv4 解析器。"));
         }
-        if (Route.DefaultDomainResolver != new DomainResolverPlan(SingboxTags.DirectAliDns, AddressFamily, true))
+        if (control is not (SingboxTags.DirectAliDns or SingboxTags.DirectAliDnsSecondary)
+            || Route.DefaultDomainResolver != new DomainResolverPlan(control, AddressFamily, true))
             diagnostics.Add(new("IR011", "plan.route.default_domain_resolver", "默认解析器绑定必须符合平台地址族和控制面策略。"));
         for (int index = 0; index < HttpClients.Count; index++)
         {
@@ -155,7 +157,7 @@ internal sealed record ConfigurationPlan(
                 Require(targets, detour, "IR003", $"plan.http_clients[{index}].detour");
             ValidateResolver(client.Resolver, $"plan.http_clients[{index}].resolver");
             Require(resolvers, client.Resolver.Server, "IR006", $"plan.http_clients[{index}].resolver");
-            if (client.Resolver != new DomainResolverPlan(SingboxTags.DirectAliDns, AddressFamily, true))
+            if (client.Resolver != new DomainResolverPlan(control, AddressFamily, true))
                 diagnostics.Add(new("IR011", $"plan.http_clients[{index}].resolver", "HTTP 解析器必须符合客户端角色的地址族策略并禁用 optimistic 过期缓存。"));
         }
         var clients = HttpClients.Select(client => client.Name).ToHashSet(StringComparer.Ordinal);

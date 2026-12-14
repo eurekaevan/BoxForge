@@ -29,6 +29,7 @@ Core 的 profile 错误使用 `ProfileValidationException`（直接继承 `Excep
 | `dns.selection_mode` | `"ParallelFastest"` | Android: `"SequentialFallback"` |
 | `dns.timeout` | `"3s"` | — |
 | `dns.cache_capacity` | `4096` | — |
+| `dns.control_resolver` | `"alidns"` | — |
 | `dns.resolvers` | 4 项（见内置 profile） | — |
 | `route.block.domain` | `[]` | — |
 | `route.block.domain_suffix` | `["mcdn.bilivideo.cn","mcdn.bilivideo.com","szbdyd.com","mountaintoys.cn"]` | — |
@@ -38,7 +39,7 @@ Core 的 profile 错误使用 `ProfileValidationException`（直接继承 `Excep
 | `route.rule_sets` | 6 项（见内置 profile） | — |
 | `route.main_default_region` | `"us"` | — |
 | `route.sniff_timeout` | `"300ms"` | — |
-| `route.sniff_excluded_ports` | `[21,22,3306,5900]` | — |
+| `route.sniff_excluded_ports` | `[21,22,2525,3306,5900]` | — |
 | `route.tun_addresses` | `["172.19.0.1/30","fd32:f937:4cd0:1::1/126"]` | — |
 | `route.strict_route` | `true` | Android: `null` |
 | `route.auto_redirect` | `null` | Linux: `true` |
@@ -50,7 +51,7 @@ Core 的 profile 错误使用 `ProfileValidationException`（直接继承 `Excep
 | `tuning.url_test_url` | `"https://www.gstatic.com/generate_204"` | — |
 | `tuning.url_test_tolerance` | `50` | — |
 | `tuning.url_test_idle_timeout` | `"30m"` | — |
-| `privacy` | `{}` | — |
+| `privacy.block_stun` | `true` | — |
 <!-- END GENERATED:profile-defaults -->
 
 sing-box API 启用后生成仅监听 `127.0.0.1:9090` 的 service 和 Dashboard。
@@ -129,12 +130,17 @@ FakeIP 规则只匹配 A/AAAA；HTTPS/SVCB（Type 65）等非地址查询继续�
 DNS 模式接受 `SequentialFallback` 或 `ParallelFastest`。超时和间隔必须是正 Go duration；DNS 缓存容量为正，URL test
 容差为 1–65535ms，默认 50ms；不接受 `0`，因为锁定核心会将它解释为默认 50ms，无法实现零容差。
 探测 URL 只接受不带用户信息和片段的 HTTP(S) URL。
+同一地区有两个及以上节点时会生成 AUTO，平台生效的 `tuning.url_test_interval` 必须小于或等于
+`tuning.url_test_idle_timeout`。例如 Android 默认周期为 3 分钟，空闲超时不能仅设为 2 分钟。
+顺序 DNS 首选预算取 `dns.timeout` 和 `2s` 中较短者，备用仍使用 `dns.timeout`。
 TUN 地址须包含规范格式的 IPv4 和 IPv6 CIDR，前缀长度不得包含前导零（如 `/030`）；`multi_queue: true` 仅支持 Linux。
 `route.auto_redirect: true` 仅控制 TUN 的内核重定向实现，支持 Linux 和 root Android，Windows 在 profile 校验时拒绝。
 Android 需要 root 服务或 root shell，普通 VPN 客户端不支持该模式。
 Windows、Android 的默认 `auto_redirect` 为 `null`。
 `route.sniff_excluded_ports` 仅排除 TCP 目标端口，不影响 UDP 的 QUIC/STUN 嗅探；
 端口为不重复的 1～65535 整数。`route.sniff_timeout` 是嗅探超时设置，不代表每条连接固定增加该时长。
+`privacy.block_stun` 默认为 `true`。视频会议或游戏需要 STUN 时，可设为 `false`，
+移除 STUN 嗅探和专用拒绝规则，保留 QUIC 嗅探及普通 UDP 分流。允许 STUN 可能使应用获知出口地址。
 国内公网 IP（`cnip`）也在嗅探、STUN/广告拒绝和相应服务优先级之后匹配直连。
 调优只补齐来源节点缺失的值；
 例如 `tcp_keep_alive: null` 取消平台默认值，不会清除节点显式设置。
@@ -359,13 +365,26 @@ HTTPDNS 得到的 IP 只有在域名可由映射或嗅探取得时才能被域�
 全局 `optimistic.enabled` 固定为 `false`，所有解析池仅使用正常 TTL 内的缓存，
 不保留或返回过期答案。更换 DNS 配置会自动更换持久缓存命名空间。
 
+当主解析器不可达导致域名节点连接失败时，设置 `dns.control_resolver` 后重新生成并加载配置。例如：
+
+```json
+{
+  "dns": { "control_resolver": "alidns-secondary" }
+}
+```
+
+也可使用 `BOXFORGE_dns__control_resolver=alidns-secondary`。仅接受 `alidns`（默认）和
+`alidns-secondary`。此选择统一用于节点、DIRECT、Tailscale 默认解析及规则集和 Dashboard HTTP 客户端。
+仅手动切换，不开启监听，不改变应用 DNS 分类或主备顺序。禁止绑定经代理的 resolver，以免循环依赖。
+单独修改此选项不改变 `dns` 输出段和缓存身份。
+
 `dns.resolvers` 使用完整实体 `id`、`server`、`server_name`。
 四个固定角色及 tag 如下。整体替换时须提供完整实体；局部修改使用按 `id` 选择的
 `patch`，例如 `{"id":"alidns","server":"223.6.6.6"}`。
 
 | 固定 ID | 固定 tag | 固定角色 |
 | --- | --- | --- |
-| `alidns` | `dns-direct-alidns` | 国内主解析器；控制面引导，直连 |
+| `alidns` | `dns-direct-alidns` | 国内主解析器，默认控制面引导，直连 |
 | `alidns-secondary` | `dns-direct-alidns-secondary` | 国内备用解析器，默认 AliDNS `223.6.6.6`，直连 |
 | `cloudflare` | `dns-proxy-cloudflare` | GLOBAL 主解析器及 DNS final，经主代理组 |
 | `google` | `dns-proxy-google` | GLOBAL 备用解析器，经主代理组 |
@@ -383,7 +402,7 @@ CIDR、非规范数字、`0.*` 或首段大于等于 224 的地址。
 `server_name` 为 ASCII DNS 名称（国际域名使用 punycode），总长 1～253、每 label
 1～63 字符，只允许字母、数字和内部连字符，不接受 IP、通配符、尾点或空白。
 TLS 始终启用，不开放明文回退、任意 detour 或主备角色改变。
-更换 resolver 地址或 TLS 名称只更新相应 DoH 端点，控制面及 HTTP client 仍绑定相同固定 tag；
+更换 resolver 地址或 TLS 名称只更新相应 DoH 端点，控制面及 HTTP client 仍绑定 `dns.control_resolver` 所选的 tag；
 不为解析器地址生成客户端路由例外。内部国内 DoH 由各自 dialer 直连，不经过 TUN 客户端路由链。
 配置和核心检查不证明远端可达、证书匹配或实际冷启动成功。
 
@@ -461,7 +480,7 @@ VPN/TUN，不创建第二个系统 VPN 接口，并通过 `on_demand: true` 允�
 在无需使用时断开。登录状态保存在 `StateDirectory`，不会写入 `config.json`。
 
 Tailscale 控制平面域名继承 `route.default_domain_resolver`，通过
-`dns-direct-alidns` 建立初始连接。该解析器
+`dns.control_resolver` 选择的直连解析器建立初始连接。默认解析器
 默认以 IP 字面量 `223.5.5.5` 直连 AliDNS DoH，TLS `server_name` 为
 `dns.alidns.com`；这两个值可通过[resolver profile](#resolver-profile) 覆盖。
 它不调用系统解析器，也不经主代理组，避免明文

@@ -63,6 +63,27 @@ public sealed class ProxyNodeParserTests
         }
     }
 
+    [Test]
+    public void ShadowsocksChecksCipherAndEvery2022KeyWithoutLoggingSecrets()
+    {
+        string shortKey = System.Convert.ToBase64String(new byte[16]);
+        string longKey = System.Convert.ToBase64String(new byte[32]);
+        const string aes = "2022-blake3-aes-128-gcm";
+        const string chacha = "2022-blake3-chacha20-poly1305";
+        ShadowsocksNode Parse(string method, string password) => ParseShadowsocks(
+            CreateNode("ss", new Hashtable { ["method"] = method, ["password"] = password }));
+        Assert.That(Parse(aes, shortKey + ":" + shortKey).Password, Is.EqualTo(shortKey + ":" + shortKey));
+        Assert.That(Parse(chacha, longKey).Password, Is.EqualTo(longKey));
+        foreach (var (method, password) in new[] { ("unknown", "test-only"), (aes, "test-only"), (aes, shortKey + ":"),
+            (aes, shortKey + ":" + longKey), (aes, " " + shortKey), (chacha, longKey + ":" + longKey),
+            ("2022-blake3-aes-256-gcm", shortKey) })
+        {
+            var error = Assert.Throws<NodeParseException>(() => Parse(method, password))!;
+            Assert.That(error.Diagnostics.Single().Path, Is.EqualTo(method == "unknown" ? "source.method" : "source.password"));
+            Assert.That(error.Message, Does.Not.Contain(password));
+        }
+    }
+
     [TestCase("ss", "cipher")]
     [TestCase("shadowsocks", "method")]
     public void ShadowsocksPreservesCipherAliasAndRawPassword(string protocol, string cipherField)
@@ -1258,6 +1279,10 @@ public sealed class ProxyNodeParserTests
         foreach (object? malformed in new object?[]
         {
             null, "", " ", "/tmp/ca.pem", "-----BEGIN CERTIFICATE-----\ninvalid\n-----END CERTIFICATE-----",
+            " " + pem, pem + " " + pem,
+            pem + "\n-----BEGIN PRIVATE KEY-----\nAQID\n-----END PRIVATE KEY-----",
+            new[] { "-----BEGIN RSA PRIVATE KEY-----", "AQID", "-----END RSA PRIVATE KEY-----", pem },
+            pem + "\n-----BEGIN CERTIFICATE-----\ninvalid\n-----END CERTIFICATE-----",
             42, Array.Empty<string>(), new object[] { pem, 42 }, new Hashtable()
         })
         {

@@ -55,16 +55,17 @@ internal static class SingboxRouteEmitter
             Inbound = [SingboxTags.TunInbound],
             Network = ["udp"],
             Action = RouteRuleAction.Sniff,
-            Sniffer = ["quic", "stun"],
+            Sniffer = plan.BlockStun ? ["quic", "stun"] : ["quic"],
             Timeout = plan.SniffTimeout
         });
-        rules.Add(new RouteRule
-        {
-            Inbound = [SingboxTags.TunInbound],
-            Protocol = ["stun"],
-            Network = ["udp"],
-            Action = RouteRuleAction.Reject
-        });
+        if (plan.BlockStun)
+            rules.Add(new RouteRule
+            {
+                Inbound = [SingboxTags.TunInbound],
+                Protocol = ["stun"],
+                Network = ["udp"],
+                Action = RouteRuleAction.Reject
+            });
         rules.Add(new RouteRule { RuleSet = [RuleSetTags.Ads], Action = RouteRuleAction.Reject });
         if (!plan.Block.IsEmpty)
             rules.Add(new RouteRule

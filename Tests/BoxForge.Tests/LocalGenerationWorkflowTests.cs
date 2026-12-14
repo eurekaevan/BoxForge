@@ -12,6 +12,9 @@ namespace BoxForge.Tests;
 [TestFixture]
 public sealed class LocalGenerationWorkflowTests
 {
+    private const string OldContent = """
+        {"experimental":{"cache_file":{"cache_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}}
+        """;
     private string temporaryDirectory = null!;
 
     [SetUp]
@@ -105,10 +108,8 @@ public sealed class LocalGenerationWorkflowTests
         await File.WriteAllTextAsync(
             System.IO.Path.Combine(inputDirectory, "b.yaml"),
             "second");
-        string existingFile = System.IO.Path.Combine(
-            outputDirectory,
-            "existing.txt");
-        await File.WriteAllTextAsync(existingFile, "preserve-me");
+        string existingFile = OldConfig(outputDirectory);
+        await File.WriteAllTextAsync(existingFile, OldContent);
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(outputDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -146,7 +147,7 @@ public sealed class LocalGenerationWorkflowTests
             Assert.That(summary.Discarded, Is.EqualTo(1));
             Assert.That(engine.Requests.Select(request => request.Name),
                 Is.EqualTo(new[] { "a", "b" }));
-            Assert.That(File.ReadAllText(existingFile), Is.EqualTo("preserve-me"));
+            Assert.That(File.ReadAllText(existingFile), Is.EqualTo(OldContent));
             if (!OperatingSystem.IsWindows())
             {
                 Assert.That(File.GetUnixFileMode(outputDirectory), Is.EqualTo(
@@ -199,8 +200,8 @@ public sealed class LocalGenerationWorkflowTests
         {
             await File.WriteAllTextAsync(System.IO.Path.Combine(inputDirectory, name), "input");
         }
-        string existingFile = System.IO.Path.Combine(outputDirectory, "old.txt");
-        await File.WriteAllTextAsync(existingFile, "old");
+        string existingFile = OldConfig(outputDirectory);
+        await File.WriteAllTextAsync(existingFile, OldContent);
         var engine = new RecordingEngine(request => new ConversionBundle(request.Name,
             [new ConversionArtifact(TargetPlatform.Android, "new", new string('a', 64))]));
 
@@ -213,7 +214,7 @@ public sealed class LocalGenerationWorkflowTests
             Assert.That(summary.Failed, Is.EqualTo(2));
             Assert.That(summary.Discarded, Is.EqualTo(1));
             Assert.That(engine.Requests.Select(request => request.Name), Is.EqualTo(new[] { "good" }));
-            Assert.That(File.ReadAllText(existingFile), Is.EqualTo("old"));
+            Assert.That(File.ReadAllText(existingFile), Is.EqualTo(OldContent));
             Assert.That(Directory.GetFiles(outputDirectory, "*", SearchOption.AllDirectories), Is.EqualTo(new[] { existingFile }));
             Assert.That(Directory.GetDirectories(temporaryDirectory, ".output.boxforge-*"), Is.Empty);
         });
@@ -242,8 +243,8 @@ public sealed class LocalGenerationWorkflowTests
         string invalidFile = System.IO.Path.Combine(input, name + ".yaml");
         await File.WriteAllTextAsync(invalidFile, "invalid-name");
         await File.WriteAllTextAsync(System.IO.Path.Combine(input, "good.yaml"), "valid");
-        string oldFile = System.IO.Path.Combine(output, "old.txt");
-        await File.WriteAllTextAsync(oldFile, "preserve");
+        string oldFile = OldConfig(output);
+        await File.WriteAllTextAsync(oldFile, OldContent);
         var engine = new RecordingEngine(request => new ConversionBundle(request.Name,
             [new ConversionArtifact(TargetPlatform.Windows, "new", "unused")]));
         var logger = new RecordingLogger<LocalGenerationWorkflow>();
@@ -258,7 +259,7 @@ public sealed class LocalGenerationWorkflowTests
             Assert.That(summary.Discarded, Is.EqualTo(1));
             Assert.That(engine.Requests.Select(request => request.Name), Is.EqualTo(new[] { "good" }));
             Assert.That(File.ReadAllText(invalidFile), Is.EqualTo("invalid-name"));
-            Assert.That(File.ReadAllText(oldFile), Is.EqualTo("preserve"));
+            Assert.That(File.ReadAllText(oldFile), Is.EqualTo(OldContent));
             Assert.That(Directory.GetFiles(output, "*", SearchOption.AllDirectories), Is.EqualTo(new[] { oldFile }));
             Assert.That(Directory.GetDirectories(temporaryDirectory, ".output.boxforge-*"), Is.Empty);
             Assert.That(logger.Entries.Select(entry => entry.EventId.Id), Does.Contain(18));
@@ -279,11 +280,11 @@ public sealed class LocalGenerationWorkflowTests
         // The vulnerable path escapes the staging directory into its parent.
         string externalFile = System.IO.Path.Combine(CreateDirectory("Android"), "config.json");
         await File.WriteAllTextAsync(externalFile, "preserve-external");
-        string existingFile = System.IO.Path.Combine(outputDirectory, "old.txt");
+        string existingFile = GetOutputPath(outputDirectory, "old", TargetPlatform.Android);
         if (existingOutput)
         {
-            Directory.CreateDirectory(outputDirectory);
-            await File.WriteAllTextAsync(existingFile, "preserve-output");
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(existingFile)!);
+            await File.WriteAllTextAsync(existingFile, OldContent);
         }
         var engine = new RecordingEngine(request => new ConversionBundle(request.Name,
             [new ConversionArtifact(TargetPlatform.Android, "new", new string('a', 64))]));
@@ -306,7 +307,7 @@ public sealed class LocalGenerationWorkflowTests
             Assert.That(Directory.Exists(outputDirectory), Is.EqualTo(existingOutput));
             if (existingOutput)
             {
-                Assert.That(File.ReadAllText(existingFile), Is.EqualTo("preserve-output"));
+                Assert.That(File.ReadAllText(existingFile), Is.EqualTo(OldContent));
                 Assert.That(Directory.GetFiles(outputDirectory, "*", SearchOption.AllDirectories), Is.EqualTo(new[] { existingFile }));
             }
         });
@@ -369,11 +370,11 @@ public sealed class LocalGenerationWorkflowTests
         string output = CreateDirectory("output");
         string existing = GetOutputPath(output, "sample", TargetPlatform.Android);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(existing)!);
-        File.WriteAllText(existing, "same");
+        File.WriteAllText(existing, OldContent);
         DateTime written = File.GetLastWriteTimeUtc(existing);
         using var transaction = new OutputTransaction(output, NullLogger.Instance);
         Assert.That(await transaction.StageAsync("sample",
-            new ConversionArtifact(TargetPlatform.Android, "same", "unused"), CancellationToken.None), Is.False);
+            new ConversionArtifact(TargetPlatform.Android, OldContent, "unused"), CancellationToken.None), Is.False);
         Assert.That(Directory.GetDirectories(temporaryDirectory, ".output.boxforge-*"), Is.Empty);
         await transaction.CommitAsync();
         Assert.That(Directory.GetDirectories(temporaryDirectory, ".output.boxforge-*"), Is.Empty);
@@ -433,8 +434,8 @@ public sealed class LocalGenerationWorkflowTests
         string sourceDirectory = unsafeTarget ? outputDirectory : CreateDirectory("output-other");
         string sourceFile = System.IO.Path.Combine(sourceDirectory, "source.yaml");
         await File.WriteAllTextAsync(sourceFile, "preserve-source");
-        string oldFile = System.IO.Path.Combine(outputDirectory, "old.txt");
-        await File.WriteAllTextAsync(oldFile, "preserve-output");
+        string oldFile = OldConfig(outputDirectory);
+        await File.WriteAllTextAsync(oldFile, OldContent);
         await File.WriteAllTextAsync(System.IO.Path.Combine(inputDirectory, "a-good.yaml"), "valid");
         string inputLink = System.IO.Path.Combine(inputDirectory, "sample.yaml");
         string linkTarget = sourceFile;
@@ -489,7 +490,7 @@ public sealed class LocalGenerationWorkflowTests
             Assert.That(Directory.GetDirectories(temporaryDirectory, ".output.boxforge-*"), Is.Empty);
             if (unsafeTarget)
             {
-                Assert.That(File.ReadAllText(oldFile), Is.EqualTo("preserve-output"));
+                Assert.That(File.ReadAllText(oldFile), Is.EqualTo(OldContent));
                 Assert.That(Directory.GetFiles(outputDirectory, "*", SearchOption.AllDirectories),
                     Is.EquivalentTo(new[] { sourceFile, oldFile }));
                 Assert.That(logger.Entries.Select(entry => entry.EventId.Id), Does.Contain(19));
@@ -554,9 +555,12 @@ public sealed class LocalGenerationWorkflowTests
         Assert.That(File.GetUnixFileMode(configPath), Is.EqualTo(privateFile), configPath);
         File.SetUnixFileMode(configPath, expectedFile);
         string previous = await File.ReadAllTextAsync(configPath);
-        string staleFile = System.IO.Path.Combine(outputDirectory, "stale.txt");
+        string staleFile = GetOutputPath(outputDirectory, "stale", TargetPlatform.Linux);
         if (fileSetChanged)
-            await File.WriteAllTextAsync(staleFile, "stale");
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(staleFile)!);
+            await File.WriteAllTextAsync(staleFile, OldContent);
+        }
         else
             await File.WriteAllTextAsync(source, yaml.Replace("first.example.com", "second.example.com", StringComparison.Ordinal));
 
@@ -610,6 +614,55 @@ public sealed class LocalGenerationWorkflowTests
         }
     }
 
+    [TestCase("cache.db")]
+    [TestCase("tailscale/state")]
+    [TestCase("notes.txt")]
+    [TestCase("manual/Android/config.json")]
+    [TestCase("profile")]
+    [TestCase("link")]
+    public async Task RefusesToReplaceMixedOutputOrActiveProfile(string entry)
+    {
+        string input = CreateDirectory("input");
+        string output = CreateDirectory("output");
+        await File.WriteAllTextAsync(System.IO.Path.Combine(input, "sample.yaml"), "input");
+        string path = entry == "profile" ? OldConfig(output) : System.IO.Path.Combine(output, entry);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+        if (entry == "link")
+        {
+            if (OperatingSystem.IsWindows()) Assert.Ignore("Requires symbolic link permission");
+            Directory.CreateSymbolicLink(path, input);
+        }
+        else await File.WriteAllTextAsync(path, "preserved");
+        var engine = new RecordingEngine(_ => throw new InvalidOperationException());
+        var summary = await CreateWorkflow(engine).GenerateAsync(
+            new LocalGenerationRequest(input, output, [TargetPlatform.Android])
+            { ProfilePath = entry == "profile" ? path : null });
+        Assert.That(summary.Failed, Is.EqualTo(1));
+        Assert.That(engine.Requests, Is.Empty);
+        if (entry == "link") Assert.That(new DirectoryInfo(path).LinkTarget, Is.EqualTo(input));
+        else Assert.That(File.ReadAllText(path), Is.EqualTo("preserved"));
+    }
+
+    [Test]
+    public async Task SinglePlatformUpdateRetainsOtherPlatformsAndRemovesOnlySelectedStaleConfigs()
+    {
+        string input = CreateDirectory("input");
+        string output = CreateDirectory("output");
+        await File.WriteAllTextAsync(System.IO.Path.Combine(input, "sample.yaml"), "input");
+        string old = OldConfig(output);
+        await File.WriteAllTextAsync(old, OldContent);
+        string retained = GetOutputPath(output, "old", TargetPlatform.Windows);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(retained)!);
+        await File.WriteAllTextAsync(retained, "retained");
+        var engine = new RecordingEngine(request => new ConversionBundle(request.Name,
+            [new ConversionArtifact(TargetPlatform.Android, "new", "unused")]));
+        var summary = await CreateWorkflow(engine).GenerateAsync(new(input, output, [TargetPlatform.Android]));
+        Assert.That(summary.Succeeded, Is.EqualTo(1));
+        Assert.That(summary.Removed, Is.EqualTo(1));
+        Assert.That(File.Exists(old), Is.False);
+        Assert.That(File.ReadAllText(retained), Is.EqualTo("retained"));
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task UnchangedArtifactsKeepOutputUnlessItContainsStaleFiles(bool hasStaleFile)
@@ -619,16 +672,17 @@ public sealed class LocalGenerationWorkflowTests
         await File.WriteAllTextAsync(System.IO.Path.Combine(inputDirectory, "sample.yaml"), "input");
         string existingFile = GetOutputPath(outputDirectory, "sample", TargetPlatform.Android);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(existingFile)!);
-        await File.WriteAllTextAsync(existingFile, "same");
+        await File.WriteAllTextAsync(existingFile, OldContent);
         string emptyDirectory = System.IO.Path.Combine(outputDirectory, "directory-marker");
         Directory.CreateDirectory(emptyDirectory);
-        string staleFile = System.IO.Path.Combine(outputDirectory, "stale.txt");
+        string staleFile = GetOutputPath(outputDirectory, "stale", TargetPlatform.Android);
         if (hasStaleFile)
         {
-            await File.WriteAllTextAsync(staleFile, "stale");
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(staleFile)!);
+            await File.WriteAllTextAsync(staleFile, OldContent);
         }
         var engine = new RecordingEngine(request => new ConversionBundle(request.Name,
-            [new ConversionArtifact(TargetPlatform.Android, "same", new string('a', 64))]));
+            [new ConversionArtifact(TargetPlatform.Android, OldContent, new string('a', 64))]));
 
         LocalGenerationSummary summary = await CreateWorkflow(engine).GenerateAsync(
             new LocalGenerationRequest(inputDirectory, outputDirectory, [TargetPlatform.Android]));
@@ -638,8 +692,9 @@ public sealed class LocalGenerationWorkflowTests
             Assert.That(summary.Succeeded, Is.Zero);
             Assert.That(summary.Skipped, Is.EqualTo(1));
             Assert.That(summary.Failed, Is.Zero);
-            Assert.That(File.ReadAllText(existingFile), Is.EqualTo("same"));
+            Assert.That(File.ReadAllText(existingFile), Is.EqualTo(OldContent));
             Assert.That(File.Exists(staleFile), Is.False);
+            Assert.That(summary.Removed, Is.EqualTo(hasStaleFile ? 1 : 0));
             Assert.That(Directory.Exists(emptyDirectory), Is.EqualTo(!hasStaleFile));
             Assert.That(Directory.GetDirectories(temporaryDirectory, ".output.boxforge-*"), Is.Empty);
         });
@@ -652,8 +707,8 @@ public sealed class LocalGenerationWorkflowTests
         string outputDirectory = CreateDirectory("output");
         await File.WriteAllTextAsync(System.IO.Path.Combine(inputDirectory, "a.yaml"), "first");
         await File.WriteAllTextAsync(System.IO.Path.Combine(inputDirectory, "b.yaml"), "second");
-        string existingFile = System.IO.Path.Combine(outputDirectory, "old.txt");
-        await File.WriteAllTextAsync(existingFile, "old");
+        string existingFile = OldConfig(outputDirectory);
+        await File.WriteAllTextAsync(existingFile, OldContent);
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(outputDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -676,7 +731,7 @@ public sealed class LocalGenerationWorkflowTests
         Assert.Multiple(() =>
         {
             Assert.That(engine.Requests.Select(request => request.Name), Is.EqualTo(new[] { "a", "b" }));
-            Assert.That(File.ReadAllText(existingFile), Is.EqualTo("old"));
+            Assert.That(File.ReadAllText(existingFile), Is.EqualTo(OldContent));
             if (!OperatingSystem.IsWindows())
             {
                 Assert.That(File.GetUnixFileMode(outputDirectory), Is.EqualTo(
@@ -1003,6 +1058,13 @@ public sealed class LocalGenerationWorkflowTests
             Assert.That(logger.Entries.Any(entry => entry.Message.Contains("本地批量生成失败", StringComparison.Ordinal)), Is.True);
             Assert.That(logger.Entries.All(entry => !entry.Message.Contains("共 ", StringComparison.Ordinal)), Is.True);
         });
+    }
+
+    private static string OldConfig(string output)
+    {
+        string path = GetOutputPath(output, "old", TargetPlatform.Android);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+        return path;
     }
 
     private string CreateDirectory(string name)

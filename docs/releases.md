@@ -72,8 +72,8 @@ python3 scripts/verify-generated-configs.py src/BoxForge.Cli/bin/Release/net10.0
 ```
 
 该调用未传 `--core`，验证脚本会自动下载官方 Linux amd64 核心。
-锁定版本 `1.15.0-alpha.12`、revision `25b0d5ea3e466d246c708ac0f20d0448110e566c`，
-归档 SHA-256 为 `b107528ec7d989333d986573c097d840b9ef1afa9bb177f8eb03e0767f370514`；下载后核验摘要，启动后核验版本和 revision。
+锁定版本 `1.15.0-beta.1`、revision `f2f39e661e5cdc0afa08e5b5a35a2b8a0b736798`，
+归档 SHA-256 为 `de79d0b54d1e633072b97500d914ee22917cbe5cd328b01a1d2a74dc6cc1d686`；下载后核验摘要，启动后核验版本和 revision。
 这些门禁不替代适用于本次变更的协议回环、设备或真实网络验证。
 <!-- END GENERATED:release-gates -->
 

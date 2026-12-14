@@ -13,6 +13,19 @@ namespace BoxForge.Tests;
 [TestFixture]
 public sealed class DnsProfileBuilderTests
 {
+    [TestCase("1.5s", "1.5s")]
+    [TestCase("2001ms", "2s")]
+    public void SequentialPrimaryTimeoutIsCappedForEveryQueryType(string timeout, string expected)
+    {
+        var profile = BoxForgeProfile.Default.Resolve(TargetPlatform.Android,
+            new JsonObject { ["dns"] = new JsonObject { ["timeout"] = timeout, ["address_family"] = "DualStack" } });
+        var dns = SingboxDnsEmitter.Emit(DnsProfileBuilder.Plan(profile));
+        var evaluations = dns.Rules.Where(r => r.Action == DnsRuleAction.Evaluate).ToArray();
+        Assert.That(evaluations, Is.Not.Empty);
+        foreach (var rule in evaluations)
+            Assert.That(rule.Timeout, Is.EqualTo(rule.Tag!.Contains("primary", StringComparison.Ordinal) ? expected : null));
+    }
+
     [TestCase(TargetPlatform.Android, AddressFamilyPolicy.Ipv4Only)]
     [TestCase(TargetPlatform.Linux, AddressFamilyPolicy.Ipv4Only)]
     [TestCase(TargetPlatform.Windows, AddressFamilyPolicy.Ipv4Only)]
@@ -164,7 +177,7 @@ public sealed class DnsProfileBuilderTests
     [TestCase(TargetPlatform.Android)]
     [TestCase(TargetPlatform.Linux)]
     [TestCase(TargetPlatform.Windows)]
-    public void UserQueryTimeoutOverridePreservesTheSequentialPrimaryBudget(TargetPlatform platform)
+    public void UserQueryTimeoutCapsTheSequentialPrimaryBudget(TargetPlatform platform)
     {
         var document = BoxForgeProfile.Default.ApplyOverrides(JsonNode.Parse("""{"dns":{"timeout":"1500ms"}}""")!.AsObject());
         var plan = DnsProfileBuilder.Plan(document.Resolve(platform));
@@ -173,7 +186,7 @@ public sealed class DnsProfileBuilderTests
         Assert.That(dns.Timeout, Is.EqualTo("1500ms"));
         foreach (var rule in dns.Rules.Where(rule => rule.Action == DnsRuleAction.Evaluate))
             Assert.That(rule.Timeout, Is.EqualTo(platform == TargetPlatform.Android && rule.Tag!.Contains("-primary", StringComparison.Ordinal)
-                ? "2s" : null));
+                ? "1500ms" : null));
     }
 
     [Test]

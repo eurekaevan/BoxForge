@@ -102,6 +102,18 @@ internal static class TlsConfigHelper
             pem = string.Join("\n", lines.Cast<string>());
         else return "必须是 PEM 字符串或 PEM 行字符串列表";
 
+        // ImportFromPem silently skips unrelated blocks. Never forward those to the output.
+        ReadOnlySpan<char> remaining = pem.AsSpan();
+        while (!remaining.IsWhiteSpace())
+        {
+            if (!PemEncoding.TryFind(remaining, out var block)
+                || !remaining[..block.Location.Start].IsWhiteSpace()
+                || (block.Location.Start.Value > 0 && remaining[block.Location.Start.Value - 1] != '\n')
+                || !remaining[block.Label].SequenceEqual("CERTIFICATE"))
+                return "仅允许有效的 PEM 证书链，不接受私钥、其他内容或文件路径";
+            remaining = remaining[block.Location.End..];
+        }
+
         var certificates = new X509Certificate2Collection();
         try
         {

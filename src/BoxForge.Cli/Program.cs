@@ -20,6 +20,7 @@ try
         return;
     }
 
+    string? profilePath = null;
     using var host = Host.CreateDefaultBuilder([])
         .ConfigureServices((_, services) =>
         {
@@ -28,6 +29,7 @@ try
             environment.ValidateBoxForgeEnvironment();
             if (parsed.Options!.ProfilePath is { } path)
                 environment.AddInMemoryCollection(new Dictionary<string, string?> { ["Profile"] = path });
+            profilePath = environment["Profile"];
             services.AddBoxForge(environment);
         })
         .ConfigureLogging(logging =>
@@ -64,7 +66,7 @@ try
             new LocalGenerationRequest(
                 parsed.Options.InputDirectory,
                 parsed.Options.OutputDirectory,
-                parsed.Options.Platforms),
+                parsed.Options.Platforms) { ProfilePath = profilePath, CorePath = parsed.Options.CorePath },
             cancellationSource.Token);
     }
     finally

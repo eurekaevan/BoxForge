@@ -1,4 +1,5 @@
 using BoxForge.Exceptions;
+using BoxForge.Helpers;
 
 namespace BoxForge.Models.Intermediate;
 
@@ -36,6 +37,9 @@ internal sealed record ProfileGroupPlan(
         {
             ProbeGroupPlan group = Probes[index];
             string path = $"plan.groups.probes[{index}].candidates";
+            if (GoDurationHelper.Nanoseconds(group.Interval) > GoDurationHelper.Nanoseconds(group.IdleTimeout))
+                diagnostics.Add(new("IR008", $"plan.groups.probes[{index}].interval",
+                    "tuning.url_test_interval 不能大于 tuning.url_test_idle_timeout。"));
             if (group.Candidates.Count < 2)
                 diagnostics.Add(new("IR008", path, "探测组至少需要两个叶节点。"));
             for (int candidate = 0; candidate < group.Candidates.Count; candidate++)

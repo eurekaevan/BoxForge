@@ -170,7 +170,7 @@ public sealed class RouteProfileBuilderTests
         Assert.Multiple(() =>
         {
             Assert.That(plan.SniffTimeout, Is.EqualTo("300ms"));
-            Assert.That(plan.SniffExcludedPorts, Is.EqualTo(new[] { 21, 22, 3306, 5900 }));
+            Assert.That(plan.SniffExcludedPorts, Is.EqualTo(new[] { 21, 22, 2525, 3306, 5900 }));
             Assert.That(route.Rules.Any(rule => rule.Action == RouteRuleAction.Reject
                 && rule.Rules?.Any(child => child.IpVersion == 6) == true), Is.False);
             Assert.That(sniff, Has.Length.EqualTo(2));
@@ -468,7 +468,7 @@ public sealed class RouteProfileBuilderTests
             Assert.That(tcp.Rules, Has.Count.EqualTo(2));
             Assert.That(tcp.Rules![0].Inbound, Is.EqualTo(new[] { SingboxTags.TunInbound }));
             Assert.That(tcp.Rules[0].Network, Is.EqualTo(new[] { "tcp" }));
-            Assert.That(tcp.Rules[1].Port, Is.EqualTo(new[] { 21, 22, 3306, 5900 }));
+            Assert.That(tcp.Rules[1].Port, Is.EqualTo(new[] { 21, 22, 2525, 3306, 5900 }));
             Assert.That(tcp.Rules[1].Invert, Is.True);
             Assert.That(tcp.Sniffer, Is.EqualTo(new[] { "http", "tls" }));
             Assert.That(tcp.Timeout, Is.EqualTo("300ms"));

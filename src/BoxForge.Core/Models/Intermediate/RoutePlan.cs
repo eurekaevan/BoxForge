@@ -17,6 +17,8 @@ internal sealed record RoutePlan(
     DomainBlockProfile Block,
     ImmutableArray<ServiceRoutePlan> Services)
 {
+    public bool BlockStun { get; init; } = true;
+
     internal void Validate()
     {
         var diagnostics = new List<ConfigDiagnostic>();

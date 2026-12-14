@@ -94,7 +94,7 @@ def fragments():
         "README.md": {"minimum-core":
             f"需要 .NET SDK 10.0。生成配置当前最低要求为官方 sing-box `{core['version']}`，\n"
             "统一覆盖 Tailscale endpoint 的 `on_demand` 和 Linux TUN 的 `multi_queue`；\n"
-            "不承诺更早 alpha 版本兼容。锁定版本与 revision 见[核心数据](docs/data/sing-box-core.json)。"}
+            "不承诺兼容更早版本。锁定版本与 revision 见[核心数据](docs/data/sing-box-core.json)。"}
     }
 
 

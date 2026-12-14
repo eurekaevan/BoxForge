@@ -17,13 +17,18 @@ internal static class RouteProfileBuilder
                 ? source.Url.Replace("{tag}", source.Tags[0], StringComparison.Ordinal) : source.Url;
             return new RuleSetPlan(source.Tags, url, interval);
         }).ToArray();
+        string controlResolver = settingsProfile.Dns.ControlResolver == "alidns"
+            ? SingboxTags.DirectAliDns : SingboxTags.DirectAliDnsSecondary;
         return new RoutePlan(settings.AddressFamily, settingsProfile.Features.Tailscale.Enabled,
             SingboxTags.MainProxyGroup, HttpClientTags.RuleSetProxy,
-            new DomainResolverPlan(SingboxTags.DirectAliDns, settings.AddressFamily, true), ruleSets,
+            new DomainResolverPlan(controlResolver, settings.AddressFamily, true), ruleSets,
             settingsProfile.Route.SniffTimeout,
             settingsProfile.Route.SniffExcludedPorts,
             settingsProfile.Route.Block,
             [.. settingsProfile.Services.OrderByDescending(service => service.PrecedesDomesticRoutes)
-                .Select(service => new ServiceRoutePlan(service.Id, service.RuleSets, service.Name, service.PrecedesDomesticRoutes))]);
+                .Select(service => new ServiceRoutePlan(service.Id, service.RuleSets, service.Name, service.PrecedesDomesticRoutes))])
+        {
+            BlockStun = settingsProfile.Privacy.BlockStun
+        };
     }
 }

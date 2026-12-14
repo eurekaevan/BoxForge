@@ -60,6 +60,7 @@
     "selection_mode": "ParallelFastest",
     "timeout": "3s",
     "cache_capacity": 4096,
+    "control_resolver": "alidns",
     "resolvers": [
       {
         "id": "alidns",
@@ -209,6 +210,7 @@
     "sniff_excluded_ports": [
       21,
       22,
+      2525,
       3306,
       5900
     ],
@@ -229,5 +231,7 @@
     "url_test_tolerance": 50,
     "url_test_idle_timeout": "30m"
   },
-  "privacy": {}
+  "privacy": {
+    "block_stun": true
+  }
 }

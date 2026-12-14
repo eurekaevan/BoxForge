@@ -8,7 +8,10 @@ namespace BoxForge.Configuration;
 public sealed record FeaturesProfile(TailscaleFeature Tailscale, ApiFeature Api);
 public sealed record TailscaleFeature(bool Enabled, string TaildropDirectory);
 public sealed record ApiFeature(bool Enabled);
-public sealed record PrivacyProfile;
+public sealed record PrivacyProfile
+{
+    public bool BlockStun { get; init; } = true;
+}
 
 public sealed record DnsProfile(
     AddressFamilyPolicy AddressFamily,
@@ -17,7 +20,10 @@ public sealed record DnsProfile(
     DnsResolverSelectionMode SelectionMode,
     string Timeout,
     uint CacheCapacity,
-    ImmutableArray<DnsResolverProfile> Resolvers);
+    ImmutableArray<DnsResolverProfile> Resolvers)
+{
+    public string ControlResolver { get; init; } = "alidns";
+}
 
 public sealed record FakeIpProfile(
     string Inet4Range,

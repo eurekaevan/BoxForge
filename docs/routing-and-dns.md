@@ -13,8 +13,8 @@ Tailscale 阶段仅在对应平台启用 Tailscale 时生成规则；最终出�
 1. **`DnsHijack`**：以 `inbound: tun-in` 和 `port: 53` 兜底劫持 TCP/UDP DNS；主要入口是 TUN 自身的 `dns_mode: hijack`，不依赖后续 sniff 的协议识别。
 2. **`Ipv4OnlyGuard`**（在 `DnsHijack` 之后）：仅 `Ipv4Only` 生成，以全局 `ip_version: 6` 拒绝全部 IPv6，先于 Tailscale、DIRECT 和 sniff。
 3. **`Tailscale`**（启用 Tailscale 时，在 `Ipv4OnlyGuard` 之后）：路由 endpoint 声明为首选的目标，优先于私网直连。
-4. **`Sniff`**（在 `Tailscale` 之后）：依次嗅探 TCP HTTP/TLS 与 UDP QUIC/STUN；TCP 跳过 FTP、SSH、MySQL、VNC 常用端口 21/22/3306/5900，继续后续路由，8080/8443 仍嗅探。
-5. **`BlockStunAndDomains`**（在 `Sniff` 之后）：依次拒绝识别出的 UDP STUN、ads 和 `route.block` 自定义屏蔽域名。
+4. **`Sniff`**（在 `Tailscale` 之后）：依次嗅探 TCP HTTP/TLS 与 UDP QUIC/STUN；TCP 跳过 FTP、SSH、备用 SMTP、MySQL、VNC 端口 21/22/2525/3306/5900，继续后续路由，8080/8443 仍嗅探。
+5. **`BlockStunAndDomains`**（在 `Sniff` 之后）：默认依次拒绝识别出的 UDP STUN、ads 和 `route.block` 自定义屏蔽域名。
 6. **`PrivateDirect`**（在域名阻断之后）：直连私网地址；已有域名信息的私网目标也先执行广告和自定义域名阻断。
 7. **`PriorityServices`**（在 `PrivateDirect` 之后）：按列表顺序路由 `precedes_domestic_routes: true` 的服务；该字段默认 `true`，内置 AI、Google、GitHub、Spotify、Games 均在此阶段。
 8. **`DomesticDirect`**（在 `PriorityServices` 之后）：依次按 cn、cnip 直连国内目标，TCP、UDP 的所有端口使用相同优先级。
@@ -31,6 +31,10 @@ Tailscale 阶段仅在对应平台启用 Tailscale 时生成规则；最终出�
 `route.sniff_timeout` 默认为 `300ms`，表示嗅探的超时预算，并非每条连接固定增加
 300ms；能快速识别或结束嗅探的连接可提前继续，等待数据或识别的连接则可能增加首包等待。
 该预算也不代表连接建立的总耗时上限。参见官方 [sniff 说明](https://sing-box.sagernet.org/configuration/route/rule_action/#sniff)。
+
+锁定核心已自动跳过 25、465、587、110、995、143、993。默认排除 2525 可避免非标准 SMTP
+等待服务端问候语时的额外延迟。若该端口运行 Web 服务，可使用 `{"route":{"sniff_excluded_ports":{"remove":[2525]}}}` 恢复嗅探。
+`privacy.block_stun: false` 仅移除 UDP 的 STUN 嗅探与拒绝，保留 QUIC 和后续分流。
 
 可通过统一 profile 调整 `route.sniff_timeout`；`route.sniff_excluded_ports` 仅排除 TCP
 目标端口，不影响 UDP QUIC/STUN 嗅探。缩短预算或增加排除端口可能降低协议和域名识别率，
@@ -57,14 +61,14 @@ IPv6 reject；该守卫也覆盖字面量 IPv6 和不经 sing-box DNS 的连接�
 通过 `platforms.<平台>.dns.address_family` 可覆盖为 `DualStack`。`DualStack` 不生成上述
 AAAA 阻断和 IPv6 reject，DNS 与控制面解析策略也随之切换，客户端 DNS、直连与代理控制面均保留双栈。
 
-DIRECT 出口显式绑定 AliDNS，并禁用 optimistic 过期缓存。`DualStack` 下，
+DIRECT 出口显式绑定所选控制面解析器（默认 AliDNS），并禁用 optimistic 过期缓存。`DualStack` 下，
 其域名拨号使用 `prefer_ipv4`，保留 IPv6 候选；`Ipv4Only` 下为 `ipv4_only`。
 此偏好不修改应用收到的 DNS 答案，也不会将已经确定的 IPv6 目标自动转换为 IPv4。
 它只在核心以域名进行直连拨号时生效，不能保证 TUN 流量的地址族回退。
 代理节点和控制面 HTTP client 的解析策略不受此偏好影响。
 
-控制平面域名由 `route.default_domain_resolver` 解析：直连
-`dns-direct-alidns`、随平台地址族选择的策略（`Ipv4Only` 使用 `ipv4_only`，
+控制平面域名由 `route.default_domain_resolver` 解析：使用 `dns.control_resolver`
+选定的直连解析器（默认 `dns-direct-alidns`，可手动切到 `dns-direct-alidns-secondary`）、随平台地址族选择的策略（`Ipv4Only` 使用 `ipv4_only`，
 `DualStack` 不强制地址族）、`disable_optimistic_cache = true`。
 代理节点和 Tailscale endpoint 继承该设置；rule-set HTTP client 显式绑定相同解析策略。
 DIRECT 显式使用上述 `prefer_ipv4`／`ipv4_only` 绑定。Dashboard HTTP client 直连，按平台地址族解析，
@@ -72,7 +76,7 @@ DIRECT 显式使用上述 `prefer_ipv4`／`ipv4_only` 绑定。Dashboard HTTP cl
 `Ipv4Only` 让节点域名连接和 rule-set 下载等代理控制面不依赖 IPv6，并拒绝 IPv6 字面量代理节点。
 来源节点显式的 `ip-version: ipv4` 约束
 仅在 `DualStack` 下使用独立节点 resolver，在 `Ipv4Only` 下继承全局控制面 resolver。
-该固定 tag 的 IP 和 TLS 名称可通过 [resolver profile](configuration.md#resolver-profile)
+所选 tag 的 IP 和 TLS 名称可通过 [resolver profile](configuration.md#resolver-profile)
 覆盖；连接仍使用 IPv4 字面量直连，引导不依赖系统 DNS 或代理 DNS。
 内部国内 DoH 由各自 dialer 直接建立连接，不经过 TUN 客户端路由链；
 解析器地址不生成客户端直连例外，应用访问这些地址仍按普通路由规则处理。
@@ -104,7 +108,7 @@ BoxForge 首版保留 `cnip` 规则且不增加无条件 `resolve`，因此 `cni
 锁定核心在执行路由规则前恢复当前 FakeIP 地址池的映射；记录不存在时直接返回错误，
 不会把该地址交给最终代理，因此无需追加路由层 reject。此保证只覆盖当前配置的 FakeIP 范围；
 更换地址池后仍被应用持有的旧范围地址不属于当前 store 的识别范围。
-参见[锁定核心的路由实现](https://github.com/SagerNet/sing-box/blob/25b0d5ea3e466d246c708ac0f20d0448110e566c/route/route.go)。
+参见[锁定核心的路由实现](https://github.com/SagerNet/sing-box/blob/f2f39e661e5cdc0afa08e5b5a35a2b8a0b736798/route/route.go)。
 
 client DNS 依次分类：
 
@@ -141,7 +145,7 @@ DNS 构建器从本次编译的 `ResolvedProfile.Settings` 读取
 `DnsSelectionMode`：默认 Android 使用 `SequentialFallback`，Linux/Windows 使用
 `ParallelFastest`。
 
-顺序回退模式（默认 Android）先 `evaluate` primary（`timeout: 2s`）。A 和允许放行的
+顺序回退模式（默认 Android）先 `evaluate` primary（默认 `timeout: 2s`）。A 和允许放行的
 AAAA 查询先要求对应地址族的有效地址；若 primary 返回空 `NOERROR`、仅 CNAME、
 `NXDOMAIN` 或查询失败，再查询 secondary，并优先接受其有效地址。双方均无有效地址时，
 依次接受 primary/secondary 的 `NOERROR` 后备，再依次接受 primary/secondary 的 `NXDOMAIN`，
@@ -176,7 +180,7 @@ A 和允许放行的 AAAA 查询分别进入独立的地址池，两条 `NOERROR
 可通过 profile 覆盖 `dns.timeout`，实际延迟与成功率需要真实网络测量。
 
 该预算也覆盖代理拨号与 DoH TLS 握手；默认 `3s` 为代理冷启动留出余量，
-并非每次查询固定等待。顺序首选的 `2s` 是独立预算，不随 `dns.timeout` 覆盖而改变。
+并非每次查询固定等待。顺序首选的超时取 `min(2s, dns.timeout)`，地址与非地址查询一致。
 固定核心在 DoH 交换超时后会重置连接池，不能依赖已超时的连接在后台预热；
 超时失败不作为域名负答案缓存，后续查询仍可重新尝试。
 
@@ -200,8 +204,8 @@ DNS `preferred_by` 引用 DNS server，而不是路由 outbound/endpoint；当�
 采用 sing-box 的首个 DNS server 默认值；内置生成策略和规则顺序不变。
 
 <!-- BEGIN GENERATED:core-baseline -->
-当前最低支持与资格验证核心为官方 sing-box `1.15.0-alpha.12`，
-revision `25b0d5ea3e466d246c708ac0f20d0448110e566c`。版本、revision 与归档摘要统一来自
+当前最低支持与资格验证核心为官方 sing-box `1.15.0-beta.1`，
+revision `f2f39e661e5cdc0afa08e5b5a35a2b8a0b736798`。版本、revision 与归档摘要统一来自
 [核心锁定数据](data/sing-box-core.json)；不代表验证了所有后续版本或定制构建。
 <!-- END GENERATED:core-baseline -->
 

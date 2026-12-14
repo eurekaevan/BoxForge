@@ -24,7 +24,7 @@ internal sealed partial class InputDiscovery
     public string OutputDirectory { get; }
     public IReadOnlyList<string> Files { get; }
 
-    public static InputDiscovery? Find(string inputPath, string outputPath, ILogger logger)
+    public static InputDiscovery? Find(string inputPath, string outputPath, ILogger logger, string? profilePath = null)
     {
         string inputDirectory = ResolvePhysicalPath(inputPath);
         string outputDirectory = ResolvePhysicalPath(outputPath);
@@ -46,6 +46,12 @@ internal sealed partial class InputDiscovery
         if (IsSameOrChildPath(inputDirectory, outputDirectory))
         {
             LogUnsafeOutputParent(logger);
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(profilePath) && IsSameOrChildPath(ResolvePhysicalPath(Path.GetFullPath(profilePath)), outputDirectory))
+        {
+            LogProfileInsideOutput(logger);
             return null;
         }
 
@@ -201,6 +207,9 @@ internal sealed partial class InputDiscovery
     private static StringComparer PathComparer => OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase
         : StringComparer.Ordinal;
+
+    [LoggerMessage(22, LogLevel.Error, "正在使用的 profile 位于输出目录内，请将其移至输出目录之外。")]
+    private static partial void LogProfileInsideOutput(ILogger logger);
 
     [LoggerMessage(3, LogLevel.Error, "输入目录不存在：{InputDirectory}")]
     private static partial void LogMissingInputDirectory(ILogger logger, string inputDirectory);

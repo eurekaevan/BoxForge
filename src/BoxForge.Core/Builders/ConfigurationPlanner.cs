@@ -24,21 +24,21 @@ internal static class ConfigurationPlanner
             ?? groups.Main.Preferred;
         var clients = new List<HttpClientPlan>
         {
-            new(HttpClientTags.RuleSetProxy, ruleSetDetour, new DomainResolverPlan(SingboxTags.DirectAliDns, platform.AddressFamily, true))
+            new(HttpClientTags.RuleSetProxy, ruleSetDetour, route.DefaultDomainResolver)
         };
         if (apiEnabled)
-            clients.Add(new HttpClientPlan(HttpClientTags.DashboardDirect, null, new DomainResolverPlan(SingboxTags.DirectAliDns, platform.AddressFamily, true)));
+            clients.Add(new HttpClientPlan(HttpClientTags.DashboardDirect, null, route.DefaultDomainResolver));
         return new ConfigurationPlan(settings.Platform, platform.AddressFamily, platform.DnsSelectionMode, platform.UrlTestInterval,
             new TunPlan(platform.TunAddresses, platform.AutoRedirect, platform.MultiQueue, platform.StrictRoute),
             nodes.Nodes.Select(node => OutboundTuningPolicy.Apply(node, platform)).ToArray(),
             groups, dns, route, settings.Features.Tailscale.Enabled, platform.TaildropDirectory, apiEnabled, clients)
         {
-            DirectResolver = new DomainResolverPlan(SingboxTags.DirectAliDns, platform.AddressFamily, true, true),
+            DirectResolver = route.DefaultDomainResolver with { PreferIpv4 = true },
             NodeResolvers = nodes.Nodes.Where(node => node.AddressFamily == AddressFamilyPolicy.Ipv4Only
                     && platform.AddressFamily == AddressFamilyPolicy.DualStack)
                 .DistinctBy(node => node.Name, StringComparer.Ordinal)
                 .ToImmutableDictionary(node => node.Name,
-                    _ => new DomainResolverPlan(SingboxTags.DirectAliDns, AddressFamilyPolicy.Ipv4Only, true), StringComparer.Ordinal)
+                    _ => route.DefaultDomainResolver with { AddressFamily = AddressFamilyPolicy.Ipv4Only }, StringComparer.Ordinal)
         };
     }
 }

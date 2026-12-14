@@ -141,7 +141,7 @@
 
 - 来源字段：`cipher`；状态：`Mapped`。
 - 来源解释：Keep the existing normalized cipher; BoxForge also accepts method as an exclusive alias.
-- 目标解释：Emit method without adding a cipher allowlist; official check remains the target capability gate.
+- 目标解释：Validate the case-sensitive method against sing-box 1.15.0-beta.1. SS2022 requires standard Base64 keys (AES-128: 16 bytes, AES-256 and ChaCha20: 32 bytes). Only AES allows colon-separated keys.
 - 固定源码：[来源](https://github.com/MetaCubeX/mihomo/blob/88dcbf7f1614a67c3b36b848ee3592dfa92ada36/adapter/outbound/shadowsocks.go)、[目标](https://github.com/SagerNet/sing-box/blob/b609f959f57ce34416c51c7b87ce4a76f2e1df56/protocol/shadowsocks/outbound.go)。
 
 ### `shadowsocks.uot-enabled`

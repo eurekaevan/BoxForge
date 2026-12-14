@@ -72,7 +72,7 @@ profile 根分区为 `features`、`dns`、`route`、`tuning`、`privacy`；`plat
 
 `features` 保存 Tailscale/API，`dns` 保存地址族、模式、超时、缓存和 resolver，
 `route` 保存地区、服务、规则集来源、sniff 与 TUN/转发策略，`tuning` 保存连接及探测参数。
-`privacy` 保留空对象，不引入开关。所有生成模块使用该次转换的有效目标配置，
+`privacy.block_stun` 控制 STUN 嗅探及拒绝。所有生成模块使用该次转换的有效目标配置，
 不会重新读取环境变量或回退到静态平台默认值。
 
 数组路径覆盖使用显式操作，固定顺序为 `replace`、`append`、`remove`、`patch`、`set`、
@@ -400,7 +400,7 @@ VLESS/Trojan 只接受原生 TCP，旧传输选项作为不支持的来源语义
 可省略的目标字段使用 nullable 表示未指定，序列化不会为它们补值；显式 `false` 和 `0` 仍保留。
 `SingboxConfig` 中空的 DNS／route／log 对象及空集合初始化仅用于结构，不填充策略。
 直接构造 DTO 的调用方须自行提供所需值；需要完整产品配置时使用引擎。
-顺序 DNS 主解析器的固定 `2s` 预算由 `SingboxDnsEmitter` 在展开解析池时写入，
+顺序 DNS 主解析器的 `min(2s, dns.timeout)` 预算由 `SingboxDnsEmitter` 在展开解析池时写入，
 不作为可变规则保存在计划中；协议默认语义及目标校验器的独立安全断言仍保留。
 连接超时来自平台 profile，路由 sniff 超时来自 `route.sniff_timeout`，默认仍为
 `300ms`。当前 YAML 显式
@@ -454,6 +454,7 @@ Android 不输出未实现的 strict_route；本地静态验证不等于真机�
 - 引擎先完成所有请求平台的转换，任一平台失败时不返回部分
   `ConversionBundle`。
 - 同名 `.yaml`/`.yml` 会导致对应配置失败，避免不确定的输出覆盖。
+- 输出目录专用于生成产物。按平台检查已有配置路径和缓存标记，非本次平台的配置随事务复制，只有选中平台会清理旧产物。
 - 内容比较使用完整文本；仅当内容与文件集同时相同时，整批才视为无变更。
 - 替换时先将旧输出移到同级备份目录，再移入新输出；第二步失败时恢复备份。
   若恢复也失败，保留备份目录，并同时报告两次失败和旧输出的备份位置。
@@ -472,7 +473,7 @@ Android 不输出未实现的 strict_route；本地静态验证不等于真机�
 自动化的官方 `check` 覆盖，校验器不再维护一份目标核心格式规则。
 outbound、endpoint 和 inbound 各自的 tag 必须唯一，outbound 与 endpoint
 共享路由目标命名空间，tag 也不得互相重复。
-内置校验器不会启动 sing-box 或下载核心。`scripts/verify-generated-configs.py`
+内置校验器不会启动 sing-box 或下载核心。CLI 显式传入 `--core` 时另行在提交前检查每份产物。`scripts/verify-generated-configs.py`
 在独立临时目录中生成 5 个 fixture × 3 平台 × Tailscale/API 开关组合的
 60 份 RealIP 配置，并额外生成 15 份 FakeIP 配置，连同 6 个拒绝反例共执行
 81 次官方核心检查；下载模式同时校验固定归档 SHA-256。`--runtime` 额外检查

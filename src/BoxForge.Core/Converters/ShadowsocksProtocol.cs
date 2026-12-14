@@ -53,6 +53,29 @@ internal static class ShadowsocksProtocol
         string method = node.String("cipher")
             ?? throw node.Error(node.PresentField("cipher") ?? "cipher", "缺失加密方式 (cipher 或 method)");
         string password = node.RequiredRawString("password");
+        int keySize = method switch
+        {
+            "none" or "rc4-md5" or "chacha20-ietf" or "xchacha20"
+                or "chacha20-ietf-poly1305" or "xchacha20-ietf-poly1305"
+                or "aes-128-ctr" or "aes-192-ctr" or "aes-256-ctr"
+                or "aes-128-cfb" or "aes-192-cfb" or "aes-256-cfb"
+                or "aes-128-gcm" or "aes-192-gcm" or "aes-256-gcm" => 0,
+            "2022-blake3-aes-128-gcm" => 16,
+            "2022-blake3-aes-256-gcm" or "2022-blake3-chacha20-poly1305" => 32,
+            _ => throw node.Error(node.PresentField("cipher") ?? "cipher", "目标核心不支持此 Shadowsocks 加密方式")
+        };
+        if (keySize != 0)
+        {
+            if (method == "2022-blake3-chacha20-poly1305" && password.Contains(':'))
+                throw node.Error("password", "SS2022 ChaCha20 只支持单段密钥");
+            Span<byte> key = stackalloc byte[32];
+            foreach (Range range in password.AsSpan().Split(':'))
+            {
+                ReadOnlySpan<char> part = password.AsSpan(range);
+                if (part.ContainsAny(' ', '\t') || !Convert.TryFromBase64Chars(part, key, out int size) || size != keySize)
+                    throw node.Error("password", $"SS2022 每段必须为解码后 {keySize} 字节的标准 Base64 密钥");
+            }
+        }
         int version = node.OptionalInt("udp-over-tcp-version") ?? 1;
         bool? enabled = node.OptionalBool("udp-over-tcp");
         string? plugin = node.String("plugin");

@@ -7,6 +7,7 @@ public sealed record GenerateCommandOptions(
     string OutputDirectory,
     IReadOnlyList<TargetPlatform> Platforms)
 {
+    public string? CorePath { get; init; }
     public string? ProfilePath { get; init; }
     public bool ShowResolved { get; init; }
 

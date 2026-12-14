@@ -55,6 +55,31 @@ def question(packet):
     return ".".join(labels), struct.unpack("!H", packet[index + 1:index + 3])[0], index + 5
 
 
+def expand_answer_name(packet, index, end):
+    """Expand a PTR or MX name that must consume the rest of its RDATA."""
+    name = bytearray()
+    if end > len(packet):
+        raise ValueError("Truncated DNS answer")
+    limit = end
+    while index < limit:
+        size = packet[index]
+        if size & 0xC0 == 0xC0:
+            if index + 2 > limit or (limit == end and index + 2 != end):
+                raise ValueError("Invalid DNS compression pointer length")
+            # A pointer can only reference an earlier occurrence of the name.
+            limit = index
+            index = struct.unpack_from("!H", packet, index)[0] & 0x3FFF
+            continue
+        if size > 63 or index + 1 + size > limit or len(name) + 1 + size > 255:
+            raise ValueError("Invalid DNS label or name length")
+        name.extend(packet[index:index + 1 + size])
+        index += 1 + size
+        if size == 0:
+            if limit == end and index != end:
+                raise ValueError("Trailing data after DNS name")
+            return bytes(name)
+    raise ValueError("Invalid DNS name or compression pointer")
+
 
 def answer_values(packet, query_type):
     def skip_name(index):
@@ -75,6 +100,9 @@ def answer_values(packet, query_type):
         index += 10
         if kind == query_type:
             value = packet[index:index + length]
+            if kind in (12, 15):  # PTR, MX (two-byte preference before the exchange)
+                prefix = 2 if kind == 15 else 0
+                value = value[:prefix] + expand_answer_name(packet, index + prefix, index + length)
             values.append(str(ipaddress.ip_address(value)) if kind in (1, 28) else value.hex())
         index += length
     return values
@@ -526,7 +554,7 @@ async def main(core, generated):
                         assert (result["rcode"], result["answers"]) == (rcode, answers), result
                         assert {event[1] for event in events if event[0] == name} == expected_queries, (name, events)
 
-        # Non-address replies preserve RDATA, except the core removes HTTPS ipv6hint in IPv4-only mode.
+        # Compare PTR/MX after name expansion. IPv4-only mode also removes HTTPS ipv6hint.
         for suffix in ("cn", "google", "external"):
             pair = (0, 1) if suffix == "cn" else (2, 3)
             # Label, response modes, delays, expected rcode/answer count, latency bounds in ms.

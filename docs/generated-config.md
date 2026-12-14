@@ -20,7 +20,7 @@
 `BOXFORGE_Profile` 均可覆盖平台参数，具体优先级见配置参考。
 用户显式提供的节点参数优先于平台调优默认值，Tailscale 启用状态仍由
 `features.tailscale.enabled` 及平台层覆盖控制；地址族使用有效 profile 的平台值。
-DNS 顺序回退的首选 `2s` 预算属于算法常量，不是 Android 的全局 DNS 超时。
+DNS 顺序回退的首选超时取 `min(2s, dns.timeout)`，备用使用完整的单次查询超时。
 
 每个平台都只生成一个 TUN inbound，不提供本地 SOCKS/HTTP mixed 入口。
 TUN 固定启用 `auto_route`，DNS 模式显式输出 `dns_mode: hijack`。
@@ -57,7 +57,7 @@ TUN 捕获地址本身不代表 IPv6 连通能力。
 详见[地址族策略](routing-and-dns.md#dns-分类与控制面解析)。
 
 源节点显式提供 `ip-version: ipv4` 时，仍保留该节点的 IPv4 解析约束：
-仅 `DualStack` 下为该节点设置独立的 `domain_resolver`，绑定 `dns-direct-alidns`、
+仅 `DualStack` 下为该节点设置独立的 `domain_resolver`，绑定所选控制面解析器、
 `strategy: ipv4_only` 并禁用 optimistic cache。省略该字段的节点继承平台策略；
 `Ipv4Only` 下继承已有的全局控制面 IPv4 限制，不重复生成节点 resolver。其他 `ip-version` 值仍拒绝。
 
@@ -81,7 +81,7 @@ Tailscale；未命中的私网地址仍按原策略走 DIRECT。
   覆盖方式及无域名／ECH 等限制见[自定义域名阻断](configuration.md#自定义域名阻断)。
 - 所有 DNS `respond` 通过唯一 `match_response` 标签继承 evaluate 范围，不重复输出 `rule_set`；evaluate 和终止 SERVFAIL 仍保留分类范围。
 - DNS 每次上游查询默认超时为 `3s`。Android 正常只查询首选 resolver，首选查询使用
-  `2s` 超时；A/AAAA 首选无有效地址时也会查询备用，非地址查询仍接受首选的空答或负答。
+  最多 `2s` 超时；A/AAAA 首选无有效地址时也会查询备用，非地址查询仍接受首选的空答或负答。
   Linux/Windows 同时查询两家，让含对应地址族地址的 `NOERROR` 响应竞速。
   地址查询双方均无地址时才依次接受
   primary、secondary 的空答或仅 CNAME 等 `NOERROR` 后备；非地址查询让最快的
@@ -107,7 +107,7 @@ Tailscale；未命中的私网地址仍按原策略走 DIRECT。
   已获得合成地址的连接可能降低 `cnip` 纯 IP 规则的覆盖，
   详见[DNS 分类与回退](routing-and-dns.md#dns-分类与控制面解析)。
 - 代理节点和 Tailscale endpoint 继承
-  `route.default_domain_resolver`：直连固定 tag `dns-direct-alidns`（默认 AliDNS，可覆盖端点）、禁用 optimistic
+  `route.default_domain_resolver`：使用 `dns.control_resolver` 选择直连 tag（默认 `dns-direct-alidns`，可改为 `dns-direct-alidns-secondary`）、禁用 optimistic
   过期缓存。`Ipv4Only` 强制该 resolver 使用 `ipv4_only`，使节点连接、
   rule-set 下载等代理控制面不依赖 IPv6，其域名解析不进入 client DNS 分类规则；仅 `DualStack` 不强制。
   `Ipv4Only` 在生成时拒绝 IPv6 字面量代理节点；DIRECT 显式绑定同一 DNS tag，`DualStack` 使用 `prefer_ipv4`，`Ipv4Only` 保持 `ipv4_only`。
@@ -171,6 +171,9 @@ Tailscale；未命中的私网地址仍按原策略走 DIRECT。
   Gecko 保留独立密码及包大小，0 等价于缺失，默认 `512/1200`，有效范围为
   `1 <= min <= max <= 2048`，包大小仅可用于 Gecko。UDP MTU、握手超时、
   QUIC receive-window、Realm 拓扑和 HY2 uTLS 没有精确映射，仍明确拒绝。
+- Shadowsocks 按锁定 Beta 的算法名校验，区分大小写。SS2022 使用标准 Base64 密钥，
+  AES-128 每段解码后 16 字节，AES-256 和 ChaCha20 为 32 字节。仅 AES 支持冒号分隔的多段密钥。
+  普通密码仍保留原始空白。可用 CLI `generate --core` 对实际产物执行核心检查。
 - Shadowsocks UoT 使用对象形式：未指定版本或来源版本 0 使用 Mihomo 默认 v1，
   v1 和 v2 均显式输出 `version`。未启用时省略 UoT。
   插件只接受 Mihomo 结构化选项，不接受原始 SIP003 字符串；输出值按 SIP003 转义。
@@ -185,7 +188,7 @@ Tailscale；未命中的私网地址仍按原策略走 DIRECT。
   地区有多个节点时使用其默认 AUTO，只有一个节点时直接使用该节点；该地区无节点时
   复用主组的回退顺序。下载出口固定绑定该 AUTO 或节点，即使主组被手动切到
   `DIRECT`，rule-set 下载也不会随之改走直连。下载域名仍由
-  `dns-direct-alidns` 直连解析，以免代理 DNS 成为冷启动依赖；
+  所选控制面解析器直连解析，以免代理 DNS 成为冷启动依赖；
   `Ipv4Only` 设置 `ipv4_only`，`DualStack` 不强制解析地址族。
 - 规则集来源与内部 tag 的映射如下；代码中的 DNS/route 引用只使用内部 tag，
   不依赖上游文件名。八个 tag 均唯一声明，默认按 `1d` 更新；可通过
@@ -210,16 +213,16 @@ Tailscale；未命中的私网地址仍按原策略走 DIRECT。
   `games-cn`；具体覆盖范围由上游规则维护。
 - `Ipv4Only` 下，全部 IPv6 使用原生 `ip_version: 6` 匹配，并在 DIRECT、Tailscale 和所有
   代理业务路由之前被拒绝。不生成仅供 mixed 域名目标使用的 `resolve` 和复检规则。
-- TCP HTTP/TLS 嗅探排除 `21/22/3306/5900`，避免这些端口上客户端等待服务器
+- TCP HTTP/TLS 嗅探排除 `21/22/2525/3306/5900`，避免这些端口上客户端等待服务器
   先发数据时产生嗅探超时等待；排除只作用于 sniff，不跳过任何后续分流或拒绝规则。
   其他端口继续使用 `300ms` 嗅探预算，保留 `8080/8443` 等非标准 Web 端口的
   域名识别能力。自定义端口上的静默客户端仍可能等待超时；将 Web 服务部署到
   上述排除端口时，只能依靠 DNS 映射等已有信息进行域名分流。
-- 未被前置 Tailscale 或私网直连规则处理的 UDP 流量会同时嗅探
+- 默认对未被前置规则处理的 UDP 流量同时嗅探
   QUIC 和 STUN，并拒绝识别出的 STUN 协议；不根据 3478、3479、19302 或
-  19303 等固定端口拒绝普通 UDP 流量。
+  19303 等固定端口拒绝普通 UDP 流量。关闭 `privacy.block_stun` 后仅嗅探 QUIC，STUN 走普通分流。
 - TCP、UDP 的所有端口均按优先服务 → 国内直连 → 普通服务 → 最终出口分流。
-  UDP/443 不因端口统一拒绝，也不强制 QUIC 回退 TCP；STUN、广告以及 `Ipv4Only` 的 IPv6 拒绝仍生效。
+  UDP/443 不因端口统一拒绝，也不强制 QUIC 回退 TCP；已启用的 STUN 拒绝、广告以及 `Ipv4Only` 的 IPv6 拒绝仍生效。
   实际 QUIC/HTTP/3 可用性取决于所选代理和网络的 UDP 支持。
 
 ## TUIC v5
@@ -304,6 +307,7 @@ TLS，Trojan 始终启用 TLS；两者保留受支持的 uTLS 与 Reality 映射
 
 节点级 `certificate` 是 BoxForge 扩展：指定用于校验服务端的 PEM 证书，
 映射到 `tls.certificate`，支持 PEM 字符串或 PEM 行字符串列表（按换行连接）。
+仅允许独立成行的 `CERTIFICATE` 块及块间空白，可含多张证书。混入私钥或其他内容会拒绝整个节点。
 缺失时省略；显式 null、空内容、无效证书、文件路径、未启用 TLS 或 Reality 组合均拒绝。
 适用于 VLESS、Trojan、AnyTLS、Hysteria2、TUIC；不会自动开启 `skip-cert-verify`。
 这与 Mihomo 同名字段的 mTLS 用途不同，不能直接导入其客户端证书配置。
@@ -347,7 +351,7 @@ fingerprint: "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 }
 ```
 
-该字段自 sing-box 1.15.0 引入，项目锁定的 `1.15.0-alpha.12` 已包含支持；
+该字段自 sing-box 1.15.0 引入，当前锁定核心已支持；
 旧核心（例如 1.14.x）不可使用。参考
 [Mihomo fingerprint](https://wiki.metacubex.one/config/proxies/tls/#fingerprint) 和
 [sing-box certificate_sha256](https://sing-box.sagernet.org/configuration/shared/tls/#certificate_sha256)。
@@ -363,8 +367,8 @@ fingerprint: "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 研究基线：Mihomo Meta `88dcbf7f1614a67c3b36b848ee3592dfa92ada36`，
 sing-box `1.15.0-alpha.8` / `b609f959f57ce34416c51c7b87ce4a76f2e1df56`。
 <!-- BEGIN GENERATED:core-baseline -->
-当前最低支持与资格验证核心为官方 sing-box `1.15.0-alpha.12`，
-revision `25b0d5ea3e466d246c708ac0f20d0448110e566c`。版本、revision 与归档摘要统一来自
+当前最低支持与资格验证核心为官方 sing-box `1.15.0-beta.1`，
+revision `f2f39e661e5cdc0afa08e5b5a35a2b8a0b736798`。版本、revision 与归档摘要统一来自
 [核心锁定数据](data/sing-box-core.json)；不代表验证了所有后续版本或定制构建。
 <!-- END GENERATED:core-baseline -->
 上述固定源码研究与当前核心检查的证据用途不同，不能以核心检查通过替代源码语义对照。

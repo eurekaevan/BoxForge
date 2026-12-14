@@ -6,6 +6,7 @@ import importlib.util
 from pathlib import Path
 import os
 import signal
+import struct
 import sys
 import tempfile
 import unittest
@@ -40,6 +41,25 @@ class VerificationProcessTests(unittest.TestCase):
                 dns[field] = value
                 with self.assertRaisesRegex(ValueError, "requires Ipv4Only.*ParallelFastest.*3s"):
                     asyncio.run(DNS_VERIFY.main(self.root / "must-not-be-started", {"dns": dns}))
+
+    def test_dns_ptr_and_mx_expand_names_and_preserve_preference(self):
+        for kind, prefix in ((12, b""), (15, b"\x00\x14")):
+            header = struct.pack("!6H", 1, 0x8180, 1, 1, 0, 0)
+            header += DNS_VERIFY.wire_name("example.test") + struct.pack("!HH", kind, 1)
+            expected = prefix + DNS_VERIFY.wire_name("host.example.test")
+            for data in (expected, prefix + b"\x04host\xc0\x0c"):
+                with self.subTest(kind=kind, data=data):
+                    packet = header + b"\xc0\x0c" + struct.pack("!HHIH", kind, 1, 60, len(data)) + data
+                    self.assertEqual(DNS_VERIFY.answer_values(packet, kind), [expected.hex()])
+
+    def test_dns_ptr_rejects_truncated_circular_and_trailing_data(self):
+        header = struct.pack("!6H", 1, 0x8180, 1, 1, 0, 0)
+        header += DNS_VERIFY.wire_name("example.test") + struct.pack("!HH", 12, 1)
+        self_pointer = struct.pack("!H", 0xC000 | (len(header) + 12))
+        for data in (b"\xc0", self_pointer, b"\xc0\x0c\x00"):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                packet = header + b"\xc0\x0c" + struct.pack("!HHIH", 12, 1, 60, len(data)) + data
+                DNS_VERIFY.answer_values(packet, 12)
 
     def test_success_preserves_stdout_and_stderr(self):
         output = self.run_process("import sys; print('stdout'); print('stderr', file=sys.stderr)")

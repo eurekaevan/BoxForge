@@ -6,7 +6,7 @@ public static class GenerateCommandParser
 {
     public const string Usage =
         "用法: dotnet run -- generate [--input-dir <目录>] " +
-        "[--output-dir <目录>] [--platform Android|Linux|Windows|all] [--profile <文件>]\n" +
+        "[--output-dir <目录>] [--platform Android|Linux|Windows|all] [--profile <文件>] [--core <sing-box 路径>]\n" +
         "      dotnet run -- profile show --resolved [--profile <文件>]";
 
     private static readonly IReadOnlyList<TargetPlatform> AllPlatforms =
@@ -32,6 +32,7 @@ public static class GenerateCommandParser
         string outputDirectory = GenerateCommandOptions.DefaultOutputDirectory;
         IReadOnlyList<TargetPlatform> platforms = AllPlatforms;
         string? profilePath = null;
+        string? corePath = null;
         var seenOptions = new HashSet<string>(StringComparer.Ordinal);
 
         for (int index = showProfile ? 2 : 1; index < arguments.Count; index++)
@@ -51,7 +52,7 @@ public static class GenerateCommandParser
             }
 
             if (showProfile ? option is not ("--profile" or "--resolved")
-                : option is not ("--input-dir" or "--output-dir" or "--platform" or "--profile"))
+                : option is not ("--input-dir" or "--output-dir" or "--platform" or "--profile" or "--core"))
             {
                 return GenerateCommandParseResult.Failure(
                     $"未知参数: {argument}");
@@ -90,6 +91,9 @@ public static class GenerateCommandParser
 
             switch (option)
             {
+                case "--core":
+                    corePath = value;
+                    break;
                 case "--profile":
                     profilePath = value;
                     break;
@@ -117,7 +121,7 @@ public static class GenerateCommandParser
             inputDirectory,
             outputDirectory,
             platforms)
-        { ProfilePath = profilePath, ShowResolved = showProfile });
+        { ProfilePath = profilePath, CorePath = corePath, ShowResolved = showProfile });
     }
 
     private static bool IsGenerateCommand(IReadOnlyList<string> arguments) =>

@@ -100,6 +100,9 @@ public sealed class ResolvedProfile
                     || label.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')))
                 throw new ProfileValidationException(resolverPath + ".server_name", "profile.resolvers.server_name: 必须为有效的 ASCII DNS 名称，不能为 IP、URL 或通配符。");
         }
+        if (data.Dns.ControlResolver is not ("alidns" or "alidns-secondary"))
+            throw new ProfileValidationException("profile.dns.control_resolver",
+                "profile.dns.control_resolver: 仅允许直连解析器 alidns 或 alidns-secondary。");
         if (!resolverIds.SetEquals(["alidns", "alidns-secondary", "cloudflare", "google"]))
             throw new ProfileValidationException("profile.dns.resolvers", "profile.resolvers: 必须保留四个固定 resolver ID。");
         var reservedTags = new HashSet<string>(StringComparer.Ordinal)

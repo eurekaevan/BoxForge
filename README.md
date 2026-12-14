@@ -37,9 +37,9 @@ Release workflow 自动使用台北时区的日期 tag（`YYYY-MM-DD`，同日�
 以下为源码运行方式。
 
 <!-- BEGIN GENERATED:minimum-core -->
-需要 .NET SDK 10.0。生成配置当前最低要求为官方 sing-box `1.15.0-alpha.12`，
+需要 .NET SDK 10.0。生成配置当前最低要求为官方 sing-box `1.15.0-beta.1`，
 统一覆盖 Tailscale endpoint 的 `on_demand` 和 Linux TUN 的 `multi_queue`；
-不承诺更早 alpha 版本兼容。锁定版本与 revision 见[核心数据](docs/data/sing-box-core.json)。
+不承诺兼容更早版本。锁定版本与 revision 见[核心数据](docs/data/sing-box-core.json)。
 <!-- END GENERATED:minimum-core -->
 
 ```bash
@@ -61,12 +61,19 @@ dotnet run --project src/BoxForge.Cli -- generate
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--input-dir` | `clashConfigs` | 读取目录顶层的 `.yaml` 和 `.yml` |
-| `--output-dir` | `singboxConfigs` | 成功后替换的输出目录 |
+| `--output-dir` | `singboxConfigs` | 仅存放生成产物的输出目录 |
+| `--profile` | 可省略 | 输出目录之外的覆盖文件 |
+| `--core` | 可省略 | 指定可信的本地 sing-box 可执行文件路径，提交前逐份检查 |
 | `--platform` | `all` | `Android`、`Linux`、`Windows` 或 `all`，不区分大小写 |
 
 BoxForge 支持 `generate` 和 `profile show --resolved`。后者可通过 `--profile`
 选择覆盖文件并输出最终快照。缺少子命令、传入未知选项或重复选项时，程序会输出
 用法并立即结束，不会读取 stdin。
+
+使用 `generate --core /absolute/path/to/sing-box` 时，CLI 将本次每份配置（含未变化项）
+通过标准输入交给该程序执行 `check -c stdin`。请只使用可信的核心，程序会收到包含节点凭据的完整配置。
+CLI 不搜索 PATH、不下载或验证二进制来源。单份限时 30 秒，启动失败、超时或非零退出均阻止整批发布。
+为避免泄露凭据，CLI 不转发核心原始输出。此检查不证明能启动或远端可连接。
 
 ## 输出与事务语义
 
@@ -86,7 +93,15 @@ CLI 的配置名取输入文件名去掉扩展名，使用 Core 中的跨平台�
 
 生成过程先在内存中保存产物并比较已有输出。全部转换和内置校验成功，且内容或文件集
 有变化时，才创建同级临时目录、写入产物并设置权限，随后用完整的新目录替换旧输出；
-已不再生成的旧文件也会被移除。未提交或没有变化时，不创建事务目录、不写产物文件。
+仅清理本次选中平台不再生成的旧配置；其他平台的配置按原字节保留。`--platform all` 覆盖三个平台。
+摘要单独列出新增、更新、跳过和移除数量。即使所有请求项内容未变，也可能需要清理旧配置。
+未提交或没有变化时，不创建事务目录、不写产物文件。
+
+输出目录应由 BoxForge 独占。请把 profile、`cache.db`、Tailscale 状态和其他运行文件放在目录外。
+遇到活动 profile、目录内链接、非标准文件路径，或选中平台的旧文件缺少
+`experimental.cache_file.cache_id`（64 位十六进制）时，CLI 会拒绝替换。
+此检查按布局与缓存标记识别旧产物，无法识别保留该标记的手工修改。请勿在此目录内直接编辑配置。
+
 替换通过先移走旧目录、再移入新目录完成，两步之间输出路径可能短暂不存在，
 不保证并发读取者看到无间断的原子切换。
 提交前失败时，摘要中的“已回滚”表示丢弃已准备的内存变更。写入失败时保留旧输出；

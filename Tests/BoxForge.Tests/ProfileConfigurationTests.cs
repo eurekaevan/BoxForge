@@ -468,6 +468,7 @@ public sealed class ProfileConfigurationTests
 
     [TestCase("{\"features\":{\"tailscale\":{\"typo\":true}}}")]
     [TestCase("{\"features\":{\"api\":{\"port\":9090}}}")]
+    [TestCase("{\"dns\":{\"control_resolver\":\"cloudflare\"}}")]
     [TestCase("{\"privacy\":{\"enabled\":true}}")]
     [TestCase("{\"platforms\":{\"MacOS\":{}}}")]
     [TestCase("{\"platforms\":{\"linux\":{}}}")]

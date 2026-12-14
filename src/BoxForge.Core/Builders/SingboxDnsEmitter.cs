@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using BoxForge.Configuration;
+using BoxForge.Helpers;
 using BoxForge.Models.Intermediate;
 using BoxForge.Models.Singbox;
 
@@ -101,6 +102,9 @@ internal static class SingboxDnsEmitter
             Action = DnsRuleAction.Route,
             Server = SingboxTags.LocalDns
         });
+        bool parallel = plan.SelectionMode == DnsResolverSelectionMode.ParallelFastest;
+        string? primaryTimeout = parallel ? null :
+            GoDurationHelper.Nanoseconds(plan.Timeout) < 2_000_000_000 ? plan.Timeout : "2s";
         foreach (DnsResolverPoolPlan pool in plan.Pools)
         {
             bool fakeIp = plan.AddressMode == DnsAddressMode.FakeIp && pool.Kind != DnsPoolKind.Domestic;
@@ -108,12 +112,11 @@ internal static class SingboxDnsEmitter
                 AddFakeIpRule(rules, pool, plan);
             bool hasRealAddresses = !fakeIp || plan.FakeIp!.RealIpDomains.Length > 0
                 || plan.FakeIp.RealIpDomainSuffixes.Length > 0;
-            bool parallel = plan.SelectionMode == DnsResolverSelectionMode.ParallelFastest;
             if (hasRealAddresses)
                 foreach (string queryType in plan.AddressFamily == AddressFamilyPolicy.Ipv4Only
                     ? new[] { "A" } : new[] { "A", "AAAA" })
                 {
-                    AddEvaluate(rules, pool, primary: true, queryType, timeout: parallel ? null : "2s");
+                    AddEvaluate(rules, pool, primary: true, queryType, timeout: primaryTimeout);
                     if (!parallel)
                         AddResponse(rules, pool, primary: true, DnsResponseCode.NoError, queryType, requireAddress: true);
                     AddEvaluate(rules, pool, primary: false, queryType);
@@ -129,7 +132,7 @@ internal static class SingboxDnsEmitter
                     AddTerminalServfail(rules, pool, queryType);
                 }
             // Non-address queries preserve their original primary/fallback or race policy.
-            AddEvaluate(rules, pool, primary: true, timeout: parallel ? null : "2s");
+            AddEvaluate(rules, pool, primary: true, timeout: primaryTimeout);
             if (!parallel)
             {
                 AddResponse(rules, pool, primary: true, DnsResponseCode.NoError);

@@ -5,8 +5,8 @@
 `b609f959f57ce34416c51c7b87ce4a76f2e1df56`。
 
 <!-- BEGIN GENERATED:core-baseline -->
-当前最低支持与资格验证核心为官方 sing-box `1.15.0-alpha.12`，
-revision `25b0d5ea3e466d246c708ac0f20d0448110e566c`。版本、revision 与归档摘要统一来自
+当前最低支持与资格验证核心为官方 sing-box `1.15.0-beta.1`，
+revision `f2f39e661e5cdc0afa08e5b5a35a2b8a0b736798`。版本、revision 与归档摘要统一来自
 [核心锁定数据](data/sing-box-core.json)；不代表验证了所有后续版本或定制构建。
 <!-- END GENERATED:core-baseline -->
 
@@ -128,7 +128,9 @@ DNS 验证脚本读取真实生成的 DNS 规则，将上游替换为本地受�
 CNAME、附加区与错误地址族、非地址查询、分类隔离、GitHub/Spotify/Games
 与 `cn` 重叠时的代理 DNS 优先和失败隔离、TTL/过期缓存和默认 3 秒
 负答等待；`DualStack` 还验证 AAAA 有效地址优先及其缓存边界。FakeIP 配置还验证
-合成地址、国内真实解析、RealIP 例外、非地址查询及缓存重启。诊断和结果写入独立的 `/tmp/boxforge-dns-races.*` 目录。
+合成地址、国内真实解析、RealIP 例外、非地址查询及缓存重启。
+PTR 和 MX 应答在展开 DNS 压缩域名后比较完整记录数据，保留 MX 优先级校验。
+诊断和结果写入独立的 `/tmp/boxforge-dns-races.*` 目录。
 
 协议验证脚本使用真实生成的 Linux leaf，而不是重新手写客户端字段。对应范围：
 

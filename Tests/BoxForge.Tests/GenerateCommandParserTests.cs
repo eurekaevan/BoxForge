@@ -43,6 +43,7 @@ public sealed class GenerateCommandParserTests
         GenerateCommandParseResult result = GenerateCommandParser.Parse(
         [
             "GENERATE",
+            "--core=/opt/sing-box",
             "--input-dir=inputs",
             "--output-dir=outputs",
             "--platform=linux"
@@ -51,7 +52,8 @@ public sealed class GenerateCommandParserTests
         Assert.Multiple(() =>
         {
             Assert.That(result.IsSuccess, Is.True);
-            Assert.That(result.Options!.InputDirectory, Is.EqualTo("inputs"));
+            Assert.That(result.Options!.CorePath, Is.EqualTo("/opt/sing-box"));
+            Assert.That(result.Options.InputDirectory, Is.EqualTo("inputs"));
             Assert.That(result.Options.OutputDirectory, Is.EqualTo("outputs"));
             Assert.That(
                 result.Options.Platforms,
@@ -119,6 +121,46 @@ public sealed class GenerateCommandParserTests
             Assert.That(result.Error, Does.Not.Contain("Unhandled exception"));
             Assert.That(result.Error.Trim().Split('\n'), Has.Length.EqualTo(1));
         });
+    }
+
+    [Test]
+    public async Task ExplicitCoreChecksStdinAndRejectsBeforePublicationWithoutEchoingSecrets()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Ignore("POSIX executable fixture");
+            return;
+        }
+        string directory = Directory.CreateTempSubdirectory("boxforge-check-").FullName;
+        try
+        {
+            string input = Directory.CreateDirectory(Path.Combine(directory, "input")).FullName;
+            string output = Path.Combine(directory, "output");
+            string source = Path.Combine(input, "sample.yaml");
+            string core = Path.Combine(directory, "test core");
+            await File.WriteAllTextAsync(core, """
+                #!/bin/sh
+                [ "$*" = "check -c stdin" ] || exit 2
+                payload=$(cat)
+                echo "$payload" | grep -q 'US01' || { echo secret-marker >&2; exit 3; }
+                """);
+            File.SetUnixFileMode(core, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            string[] arguments = ["generate", "--input-dir", input, "--output-dir", output, "--core", core, "--platform", "Linux"];
+            await File.WriteAllTextAsync(source, ProfileConfigurationTests.Yaml("US01"));
+            var first = await RunCliAsync(arguments, []);
+            Assert.That(first.ExitCode, Is.Zero, first.Output + first.Error);
+            string file = Path.Combine(output, "sample", "Linux", "config.json");
+            byte[] previous = await File.ReadAllBytesAsync(file);
+            await File.WriteAllTextAsync(source, ProfileConfigurationTests.Yaml("US02"));
+            var rejected = await RunCliAsync(arguments, []);
+            Assert.That(rejected.ExitCode, Is.EqualTo(GenerateCommandRunner.FailureExitCode));
+            Assert.That(rejected.Output + rejected.Error, Does.Contain("退出码 3").And.Not.Contain("secret-marker"));
+            Assert.That(await File.ReadAllBytesAsync(file), Is.EqualTo(previous));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     [Test]

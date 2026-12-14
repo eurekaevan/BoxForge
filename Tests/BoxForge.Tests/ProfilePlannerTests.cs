@@ -17,6 +17,43 @@ namespace BoxForge.Tests;
 [TestFixture]
 public sealed class ProfilePlannerTests
 {
+    [Test]
+    public void TestIntervalUsesEffectivePlatformValuesOnlyWhenAutoExists()
+    {
+        var patch = JsonNode.Parse("""{"tuning":{"url_test_idle_timeout":"2m"}}""")!.AsObject();
+        var android = BoxForgeProfile.Default.Resolve(TargetPlatform.Android, patch);
+        var pair = CreateCatalog("US01", "US02");
+        var error = Assert.Throws<ConfigValidationException>(() => ConfigurationPlanner.Plan(pair, android).Validate());
+        Assert.That(error!.Message, Does.Contain("url_test_interval"));
+        ConfigurationPlanner.Plan(CreateCatalog("US01"), android).Validate();
+        ConfigurationPlanner.Plan(pair, BoxForgeProfile.Default.Resolve(TargetPlatform.Linux, patch)).Validate();
+        patch["tuning"]!["url_test_idle_timeout"] = "180s";
+        ConfigurationPlanner.Plan(pair, BoxForgeProfile.Default.Resolve(TargetPlatform.Android, patch)).Validate();
+    }
+
+    [Test]
+    public void ControlResolverCanSwitchWithoutReorderingDomesticDnsOrAddingListeners()
+    {
+        var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Linux, JsonNode.Parse("""
+            {"features":{"api":{"enabled":true}},"dns":{"address_family":"DualStack","control_resolver":"alidns-secondary"},"privacy":{"block_stun":false}}
+            """)!.AsObject());
+        var catalog = CreateCatalog("US01");
+        var ipv4 = catalog.Nodes.Single() with { AddressFamily = AddressFamilyPolicy.Ipv4Only };
+        var config = new SingboxConfigBuilder().Build(ConfigurationPlanner.Plan(new NodeCatalog([ipv4], catalog.Names), settings), null);
+        var resolver = config.Outbounds.OfType<ProxyOutbound>().Single().DomainResolver!;
+        Assert.That(resolver.Server, Is.EqualTo(SingboxTags.DirectAliDnsSecondary));
+        Assert.That(resolver.Strategy, Is.EqualTo(DnsStrategy.Ipv4Only));
+        Assert.That(config.Inbounds, Has.Count.EqualTo(1));
+        Assert.That(config.Route.DefaultDomainResolver!.Server, Is.EqualTo(SingboxTags.DirectAliDnsSecondary));
+        Assert.That(config.HttpClients.Select(c => c.DomainResolver!.Server), Is.All.EqualTo(SingboxTags.DirectAliDnsSecondary));
+        Assert.That(config.Outbounds.OfType<DirectOutbound>().Single().DomainResolver!.Server, Is.EqualTo(SingboxTags.DirectAliDnsSecondary));
+        Assert.That(config.Dns.Rules.First(r => r.Action == DnsRuleAction.Evaluate && r.RuleSet?.Contains("cn") == true).Server,
+            Is.EqualTo(SingboxTags.DirectAliDns));
+        Assert.That(config.Route.Rules.Any(r => r.Protocol?.Contains("stun") == true), Is.False);
+        Assert.That(config.Route.Rules.Single(r => r.Action == RouteRuleAction.Sniff && r.Network?.Contains("udp") == true).Sniffer,
+            Is.EqualTo(new[] { "quic" }));
+    }
+
     [TestCase("198.18.0.1/30")]
     [TestCase("2001:2::1/126")]
     public void ConfigurationPlanRejectsTunAddressesOverlappingFakeIp(string address)
@@ -230,7 +267,7 @@ public sealed class ProfilePlannerTests
         }
         string json = fault switch
         {
-            "duplicate" => ReadDefaultProfile().Replace("\"privacy\": {}", "\"privacy\": {}, \"privacy\": {}", StringComparison.Ordinal),
+            "duplicate" => ReadDefaultProfile().Replace("\"privacy\":", "\"privacy\": {}, \"privacy\":", StringComparison.Ordinal),
             "null" => "null",
             _ => root.ToJsonString()
         };
