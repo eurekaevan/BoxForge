@@ -158,9 +158,13 @@ public sealed class BoxForgeEngineTests
         }
     }
 
-    [TestCase("{\"dns\":{\"resolvers\":{\"patch\":[{\"id\":\"alidns-secondary\",\"server\":\"119.29.29.29\",\"server_name\":\"doh.pub\"}]}}}", true)]
-    [TestCase("{\"dns\":{\"resolvers\":{\"patch\":[{\"id\":\"alidns-secondary\",\"server\":\"223.5.5.5\"}]}}}", true)]
-    [TestCase("{\"dns\":{\"resolvers\":{\"patch\":[{\"id\":\"alidns\",\"server_name\":\"alternate.example\"}]}}}", true)]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_secondary\":{\"server\":\"119.29.29.29\",\"server_name\":\"doh.pub\"}}}}", true)]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_secondary\":{\"server\":\"223.5.5.5\"}}}}", true)]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":{\"server_name\":\"alternate.example\"}}}}", true)]
+    [TestCase("{\"dns\":{\"local_domain_suffixes\":{\"append\":[\"corp.example\"]}}}", true)]
+    [TestCase("{\"log\":{\"level\":\"Debug\"}}", false)]
+    [TestCase("{\"features\":{\"api\":{\"enabled\":true,\"listen_port\":9091}}}", false)]
+    [TestCase("{\"features\":{\"tailscale\":{\"accept_routes\":false,\"on_demand\":false}}}", false)]
     [TestCase("{\"dns\":{\"address_family\":\"DualStack\"}}", true)]
     [TestCase("{\"dns\":{\"selection_mode\":\"SequentialFallback\"}}", true)]
     [TestCase("{\"dns\":{\"address_mode\":\"FakeIp\"}}", true)]

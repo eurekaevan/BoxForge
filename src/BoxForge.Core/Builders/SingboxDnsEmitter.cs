@@ -8,8 +8,6 @@ namespace BoxForge.Builders;
 
 internal static class SingboxDnsEmitter
 {
-    private static readonly ImmutableArray<string> LocalSuffixes =
-        ["home.arpa", "internal", "lan", "local", "localdomain", "localhost"];
     internal static DnsConfig Emit(DnsPlan plan)
     {
         var dns = new DnsConfig
@@ -28,7 +26,8 @@ internal static class SingboxDnsEmitter
             Detour = resolver.Detour,
             Tls = new DnsTlsConfig { Enabled = true, ServerName = resolver.ServerName }
         }));
-        dns.Servers.Add(new LocalDnsServer { Tag = SingboxTags.LocalDns });
+        if (!plan.LocalDomainSuffixes.IsDefaultOrEmpty)
+            dns.Servers.Add(new LocalDnsServer { Tag = SingboxTags.LocalDns });
         if (plan.AddressMode == DnsAddressMode.FakeIp)
         {
             FakeIpPlan fakeIp = plan.FakeIp
@@ -57,13 +56,14 @@ internal static class SingboxDnsEmitter
 
     private static void EmitRules(List<DnsRule> rules, DnsPlan plan)
     {
-        if (plan.FakeIp is { } exceptions)
+        ImmutableArray<string> localSuffixes = plan.LocalDomainSuffixes;
+        if (plan.FakeIp is { } exceptions && !localSuffixes.IsDefaultOrEmpty)
             plan = plan with
             {
                 FakeIp = exceptions with
                 {
-                    RealIpDomains = [.. exceptions.RealIpDomains.Where(name => !IsLocalName(name))],
-                    RealIpDomainSuffixes = [.. exceptions.RealIpDomainSuffixes.Where(name => !IsLocalName(name))]
+                    RealIpDomains = [.. exceptions.RealIpDomains.Where(name => !IsLocalName(name, localSuffixes))],
+                    RealIpDomainSuffixes = [.. exceptions.RealIpDomainSuffixes.Where(name => !IsLocalName(name, localSuffixes))]
                 }
             };
         if (plan.AddressFamily == AddressFamilyPolicy.Ipv4Only)
@@ -92,16 +92,17 @@ internal static class SingboxDnsEmitter
             {
                 Domain = plan.Block.Domain.IsEmpty ? null : [.. plan.Block.Domain.Select(domain => domain.ToLowerInvariant())],
                 DomainSuffix = plan.Block.DomainSuffix.IsEmpty ? null : [.. plan.Block.DomainSuffix.Select(domain => domain.ToLowerInvariant())],
-                DomainRegex = plan.Block.RegexPatterns(),
+                DomainRegex = DomainNameHelper.WildcardsToGoRegex(plan.Block.DomainWildcard),
                 Action = DnsRuleAction.Predefined,
                 Rcode = DnsResponseCode.NameError
             });
-        rules.Add(new DnsRule
-        {
-            DomainSuffix = [.. LocalSuffixes],
-            Action = DnsRuleAction.Route,
-            Server = SingboxTags.LocalDns
-        });
+        if (!localSuffixes.IsDefaultOrEmpty)
+            rules.Add(new DnsRule
+            {
+                DomainSuffix = [.. localSuffixes.Select(suffix => suffix.ToLowerInvariant())],
+                Action = DnsRuleAction.Route,
+                Server = SingboxTags.LocalDns
+            });
         bool parallel = plan.SelectionMode == DnsResolverSelectionMode.ParallelFastest;
         string? primaryTimeout = parallel ? null :
             GoDurationHelper.Nanoseconds(plan.Timeout) < 2_000_000_000 ? plan.Timeout : "2s";
@@ -227,8 +228,8 @@ internal static class SingboxDnsEmitter
         return queryType is null ? tag : DnsResponseTags.ForAddressQuery(tag, queryType);
     }
 
-    private static bool IsLocalName(string name) =>
-        LocalSuffixes.Any(suffix => name.Equals(suffix, StringComparison.OrdinalIgnoreCase)
+    private static bool IsLocalName(string name, ImmutableArray<string> localSuffixes) =>
+        localSuffixes.Any(suffix => name.Equals(suffix, StringComparison.OrdinalIgnoreCase)
             || name.EndsWith("." + suffix, StringComparison.OrdinalIgnoreCase));
 
     private static List<string>? Copy(ImmutableArray<string> values) => values.IsDefault ? null : [.. values];

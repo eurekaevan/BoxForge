@@ -50,29 +50,30 @@ BoxForge.Tests  ──→ BoxForge.Cli, BoxForge.Core
 未知字段、重复字段及缺失的目标平台，不依赖运行目录中的文件。
 地区表达式在解析时验证并构造正则，保持文化无关的忽略大小写行为。
 
-profile 根分区为 `features`、`dns`、`route`、`tuning`、`privacy`；`platforms`
+profile 根分区为 `log`、`features`、`dns`、`route`、`tuning`、`privacy`；`platforms`
 是按 Android、Linux、Windows 选择的同结构稀疏层，不允许嵌套 `platforms`；根与平台项均不接受 `version` 字段。
-对每个目标先合并内置根值、文件根值、统一环境根值，再依来源顺序应用平台层；
-请求根值及请求自身的目标平台层最后应用。宿主快照启动时加载，请求快照彼此隔离。
-每个 `BoxForgeProfile` 在构造时验证并缓存三个平台的 `ResolvedProfile`，包含地区正则与保留名称；
-无请求覆盖时直接复用缓存。一次转换中的请求覆盖只创建一次快照，再分别合并和校验所选平台，
+合并采用按来源分层（Source-major）：依次应用内置（根 → 平台）、文件（根 → 平台）、统一环境（根 → 平台）、
+请求（根 → 平台）。宿主快照启动时加载，请求快照彼此隔离。
+每个 `BoxForgeProfile` 在构造时按来源顺序合并并缓存三个平台的有效文档与 `ResolvedProfile`（包含地区正则与保留名称）；
+无请求覆盖时直接复用缓存。叠加多层时在单个工作 JSON 对象上顺序合并后一次性反序列化，不重复做结构校验或中间模型往返。
+一次转换中的请求覆盖只创建一次快照，再分别合并和校验所选平台，
 不会写入宿主缓存；未选中平台的请求层仍执行结构校验。
 请求平台层在首个目标的根覆盖成功后统一解析、校验一次，后续目标复用该请求内的解析结果，
 保持根错误先于平台结构错误。已完成结构校验的平台层及数组 patch payload 在合并时不重复
 解析叶值类型；数组匹配、删除、身份约束及最终对象构造仍执行。
 `BoxForgeProfile.Resolve(platform, request)` 在构建前一次性应用覆盖层，返回绑定单个平台的
-`ResolvedProfile`。两者均公开 `Features`、`Dns`、`Route`、`Tuning`、`Privacy` 五分区属性；
-文档对象的属性表示根值，已解析对象的属性表示目标平台最终值。已解析配置保存最终分区、平台参数、
+`ResolvedProfile`。两者均公开 `Log`、`Features`、`Dns`、`Route`、`Tuning`、`Privacy` 六分区属性；
+文档对象的属性表示根值，已解析对象的属性表示目标平台最终值（不再维护冗余的 `PlatformProfile` 投影）。已解析配置保存最终分区、
 地区匹配表达式与保留名称，不支持继续叠加或切换平台。节点名称检查和策略规划只接收已解析配置；来源解析不接收平台配置。
 目标构建器只接收计划和缓存 ID，不持有宿主文档，也没有可选配置回退。
 无状态的节点、DNS、路由和 Tailscale 构建组件使用静态调用。
 
-`profile show --resolved` 返回各平台完整五分区快照，根与平台项均无 `version` 字段，
+`profile show --resolved` 支持可选 `--platform` 过滤，返回完整六分区快照或单平台快照，根与平台项均无 `version` 字段，
 不作为可直接重新加载的差异覆盖文件。
 
-`features` 保存 Tailscale/API，`dns` 保存地址族、模式、超时、缓存和 resolver，
-`route` 保存地区、服务、规则集来源、sniff 与 TUN/转发策略，`tuning` 保存连接及探测参数。
-`privacy.block_stun` 控制 STUN 嗅探及拒绝。所有生成模块使用该次转换的有效目标配置，
+`log` 保存日志级别，`features` 保存 Tailscale/API，`dns` 保存地址族、模式、本地域名后缀、超时、缓存和四角色 resolver，
+`route` 保存地区、服务、规则集来源、自定义阻断及 `sniff`/`tun` 子对象，`tuning` 保存连接及探测参数。
+`privacy.block_stun` 控制 STUN 嗅探及拒绝，`privacy.stun_allow` 指定例外及共享出口。所有生成模块使用该次转换的有效目标配置，
 不会重新读取环境变量或回退到静态平台默认值。
 
 数组路径覆盖使用显式操作，固定顺序为 `replace`、`append`、`remove`、`patch`、`set`、
@@ -333,8 +334,8 @@ DNS server 与 outbound、endpoint、service 使用相同的 `JsonPolymorphic` /
 来源路径使用 `source.proxies[索引]`，已声明字段可继续定位到嵌套字段；
 未知来源键保留实际路径；无法可靠定位的结构错误停在已知节点/文档层，不从异常文本推测字段。
 profile 的文件、宿主、直接覆盖与请求分别使用 `profile.file`、`profile.host`、
-`profile.overlay`、`profile.request`；请求平台层位于其 `platforms.<平台>` 下。
-保存的平台层按应用顺序定位为 `profile.platform_layers[索引].<平台>`，第 0 层是内置平台层。
+`profile.overlay`、`profile.request`；平台层位于各来源的 `platforms.<平台>` 下。
+内置平台层错误定位为 `profile.platforms.<平台>`；宿主配置错误同样携带具体字段路径（如 `profile.host.dns.fakeip[unknown]`）。
 最终语义错误位于 `profile.effective.<平台>`；这是无效最终值的位置，并非每个值的完整来源追踪。
 数组操作包含 payload 索引，例如 `profile.request.route.services.patch[0]`；未知键使用 `[unknown]`，
 不会将键名、选择器值或文件系统路径写入诊断。
@@ -402,7 +403,7 @@ VLESS/Trojan 只接受原生 TCP，旧传输选项作为不支持的来源语义
 直接构造 DTO 的调用方须自行提供所需值；需要完整产品配置时使用引擎。
 顺序 DNS 主解析器的 `min(2s, dns.timeout)` 预算由 `SingboxDnsEmitter` 在展开解析池时写入，
 不作为可变规则保存在计划中；协议默认语义及目标校验器的独立安全断言仍保留。
-连接超时来自平台 profile，路由 sniff 超时来自 `route.sniff_timeout`，默认仍为
+连接超时来自平台 profile，路由 sniff 超时来自 `route.sniff.timeout`，默认仍为
 `300ms`。当前 YAML 显式
 HY2 hop/BBR 值优先于调优。显式固定间隔不会补入调优的随机上限；显式带宽
 启用时不会注入 BBR profile（显式 profile 仍保留，核心仅在 BBR 模式使用）。

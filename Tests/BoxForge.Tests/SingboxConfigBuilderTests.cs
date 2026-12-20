@@ -64,12 +64,12 @@ public sealed class SingboxConfigBuilderTests
     {
         var overlay = JsonSerializer.SerializeToNode(new
         {
-            route = new { auto_redirect = autoRedirect }
+            route = new { tun = new { auto_redirect = autoRedirect } }
         })!.AsObject();
         if (platform == TargetPlatform.Windows && autoRedirect == true)
         {
             var error = Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.Resolve(platform, overlay))!;
-            Assert.That(error.Diagnostics.Single().Path, Is.EqualTo("profile.effective.Windows.route.auto_redirect"));
+            Assert.That(error.Diagnostics.Single().Path, Is.EqualTo("profile.effective.Windows.route.tun.auto_redirect"));
             return;
         }
 
@@ -82,7 +82,7 @@ public sealed class SingboxConfigBuilderTests
             Assert.That(config.Outbounds.Any(outbound => outbound.Tag == "bridge-out"), Is.False);
             Assert.That(config.Route.Rules.Any(rule => rule.Action == RouteRuleAction.Bypass), Is.False);
             Assert.That(config.Route.Rules.Count(rule => rule.Outbound == SingboxTags.DirectOutbound), Is.EqualTo(3));
-            Assert.DoesNotThrow(() => new SingboxConfigValidator().Validate(config, profile.Settings.AddressFamily));
+            Assert.DoesNotThrow(() => new SingboxConfigValidator().Validate(config, profile.Dns.AddressFamily));
         });
     }
 
@@ -180,6 +180,7 @@ public sealed class SingboxConfigBuilderTests
     [TestCase("service_selector", "IR003", "service_rule")]
     [TestCase("service_priority", "IR011", "plan.dns.pools[4]")]
     [TestCase("route_final", "IR003", "plan.route.final_outbound")]
+    [TestCase("stun_proxy", "IR003", "plan.route.stun.proxy_outbound")]
     [TestCase("resolver", "IR006", "plan.http_clients[0].resolver")]
     [TestCase("client_detour", "IR003", "plan.http_clients[0].detour")]
     [TestCase("download_client", "IR007", "plan.route.default_http_client")]
@@ -188,6 +189,9 @@ public sealed class SingboxConfigBuilderTests
     [TestCase("address_family", "IR001", "plan.dns.address_family")]
     [TestCase("windows_auto_redirect", "IR008", "plan.tun.auto_redirect")]
     [TestCase("probe_interval", "IR001", "plan.groups.probes[0].interval")]
+    [TestCase("log_level", "IR008", "plan.log.level")]
+    [TestCase("api_port", "IR008", "plan.services.api.listen_port")]
+    [TestCase("taildrop_directory", "IR008", "plan.endpoints.tailscale.taildrop_directory")]
     [TestCase("bootstrap_resolver", "IR006", "plan.route.default_domain_resolver")]
     [TestCase("selection_mode", "IR001", "plan.dns.selection_mode")]
     public void ConfigurationPlanRejectsBrokenCrossModuleBindings(string fault, string code, string path)
@@ -213,6 +217,7 @@ public sealed class SingboxConfigBuilderTests
                 }
             },
             "route_final" => plan with { Route = plan.Route with { FinalOutbound = "missing" } },
+            "stun_proxy" => plan with { Route = plan.Route with { Stun = plan.Route.Stun with { ProxyOutbound = "missing" } } },
             "resolver" => plan with { HttpClients = [plan.HttpClients[0] with { Resolver = plan.HttpClients[0].Resolver with { Server = "missing" } }, .. plan.HttpClients.Skip(1)] },
             "client_detour" => plan with { HttpClients = [plan.HttpClients[0] with { Detour = "missing" }, .. plan.HttpClients.Skip(1)] },
             "download_client" => plan with { HttpClients = [plan.HttpClients[1]] },
@@ -221,6 +226,9 @@ public sealed class SingboxConfigBuilderTests
             "address_family" => plan with { Dns = plan.Dns with { AddressFamily = AddressFamilyPolicy.DualStack } },
             "windows_auto_redirect" => plan with { Platform = TargetPlatform.Windows },
             "probe_interval" => plan with { Groups = plan.Groups with { Probes = [plan.Groups.Probes[0] with { Interval = "9m" }] } },
+            "log_level" => plan with { LogLevel = (SingboxLogLevel)99 },
+            "api_port" => plan with { ApiListenPort = 0 },
+            "taildrop_directory" => plan with { TaildropDirectory = " " },
             "bootstrap_resolver" => plan with
             {
                 Dns = plan.Dns with
@@ -448,8 +456,8 @@ public sealed class SingboxConfigBuilderTests
             Assert.That(plan.TaildropDirectory, Is.EqualTo("RequestTaildrop"));
             Assert.That(config.Endpoints!.OfType<TailscaleEndpoint>().Single().TaildropDirectory, Is.EqualTo("RequestTaildrop"));
             Assert.That(ConfigurationPlanner.Plan(nodes, profile.Resolve(TargetPlatform.Linux)).TaildropDirectory,
-                Is.EqualTo(profile.Resolve(TargetPlatform.Linux).Settings.TaildropDirectory));
-            Assert.That(endpointProfile.Resolve(TargetPlatform.Linux).Settings.TaildropDirectory, Is.EqualTo("EndpointTaildrop"));
+                Is.EqualTo(profile.Resolve(TargetPlatform.Linux).Features.Tailscale.TaildropDirectory));
+            Assert.That(endpointProfile.Resolve(TargetPlatform.Linux).Features.Tailscale.TaildropDirectory, Is.EqualTo("EndpointTaildrop"));
         });
     }
 
@@ -768,7 +776,7 @@ public sealed class SingboxConfigBuilderTests
                 config.Outbounds[config.Outbounds.IndexOf(region)] = region with { Default = region.Outbounds[^1] };
             config.Outbounds[config.Outbounds.IndexOf(main)] = main with { Default = SingboxTags.DirectOutbound };
             Assert.That(config.HttpClients.Single(client => client.Tag == HttpClientTags.RuleSetProxy).Detour, Is.EqualTo(expected));
-            Assert.DoesNotThrow(() => new SingboxConfigValidator().Validate(config, profile.Resolve(platform).Settings.AddressFamily));
+            Assert.DoesNotThrow(() => new SingboxConfigValidator().Validate(config, profile.Resolve(platform).Dns.AddressFamily));
         }
     }
 
@@ -1063,8 +1071,24 @@ public sealed class SingboxConfigBuilderTests
             && rule.Action == DnsRuleAction.Predefined && rule.Rcode == DnsResponseCode.NoError), Is.False);
         Assert.That(config.Route.Rules.Any(rule => rule.IpVersion == 6 && rule.Action == RouteRuleAction.Reject), Is.False);
         Assert.That(config.HttpClients.All(client => client.DomainResolver!.Strategy is null), Is.True);
-        Assert.DoesNotThrow(() => new SingboxConfigValidator().Validate(config, resolved.Settings.AddressFamily));
+        Assert.DoesNotThrow(() => new SingboxConfigValidator().Validate(config, resolved.Dns.AddressFamily));
         Assert.Throws<Exceptions.ConfigValidationException>(() => new SingboxConfigValidator().Validate(config, AddressFamilyPolicy.Ipv4Only));
+    }
+
+    [TestCase(SingboxLogLevel.Trace, "trace")]
+    [TestCase(SingboxLogLevel.Debug, "debug")]
+    [TestCase(SingboxLogLevel.Info, "info")]
+    [TestCase(SingboxLogLevel.Warn, "warn")]
+    [TestCase(SingboxLogLevel.Error, "error")]
+    [TestCase(SingboxLogLevel.Fatal, "fatal")]
+    [TestCase(SingboxLogLevel.Panic, "panic")]
+    public void LogLevelEmitsLowercaseSingboxLevel(SingboxLogLevel level, string expected)
+    {
+        var profile = BoxForgeProfile.Default.Resolve(TargetPlatform.Linux,
+            JsonSerializer.SerializeToNode(new { log = new { level = level.ToString() } })!.AsObject());
+        SingboxConfig config = PlanAndBuild(new NodeCatalog([], []), profile, new string('a', 64));
+        Assert.That(config.Log!.Level, Is.EqualTo(expected));
+        Assert.That(config.Log.Timestamp, Is.True);
     }
 
     private static SingboxConfig PlanAndBuild(NodeCatalog nodes, ResolvedProfile profile, string? cacheId) =>

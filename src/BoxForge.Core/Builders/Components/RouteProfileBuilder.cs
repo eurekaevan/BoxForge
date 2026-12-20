@@ -6,10 +6,9 @@ namespace BoxForge.Builders.Components;
 
 internal static class RouteProfileBuilder
 {
-    internal static RoutePlan Plan(ResolvedProfile settingsProfile)
+    internal static RoutePlan Plan(ResolvedProfile profile, string? stunProxyOutbound = null)
     {
-        PlatformProfile settings = settingsProfile.Settings;
-        var ruleSets = settingsProfile.RuleSets.Select(source =>
+        var ruleSets = profile.RuleSets.Select(source =>
         {
             if (!GoDurationHelper.TryNormalizePositiveExtendedDuration(source.UpdateInterval, out string interval))
                 throw new InvalidOperationException("已校验的规则源时长无效。");
@@ -17,18 +16,18 @@ internal static class RouteProfileBuilder
                 ? source.Url.Replace("{tag}", source.Tags[0], StringComparison.Ordinal) : source.Url;
             return new RuleSetPlan(source.Tags, url, interval);
         }).ToArray();
-        string controlResolver = settingsProfile.Dns.ControlResolver == "alidns"
+        string controlResolver = profile.Dns.ControlResolver == DnsControlResolver.DomesticPrimary
             ? SingboxTags.DirectAliDns : SingboxTags.DirectAliDnsSecondary;
-        return new RoutePlan(settings.AddressFamily, settingsProfile.Features.Tailscale.Enabled,
+        return new RoutePlan(profile.Dns.AddressFamily, profile.Features.Tailscale.Enabled,
             SingboxTags.MainProxyGroup, HttpClientTags.RuleSetProxy,
-            new DomainResolverPlan(controlResolver, settings.AddressFamily, true), ruleSets,
-            settingsProfile.Route.SniffTimeout,
-            settingsProfile.Route.SniffExcludedPorts,
-            settingsProfile.Route.Block,
-            [.. settingsProfile.Services.OrderByDescending(service => service.PrecedesDomesticRoutes)
+            new DomainResolverPlan(controlResolver, profile.Dns.AddressFamily, true), ruleSets,
+            profile.Route.Sniff.Timeout,
+            profile.Route.Sniff.ExcludedPorts,
+            DomainBlockPlan.FromProfile(profile.Route.Block),
+            [.. profile.Services.OrderByDescending(service => service.PrecedesDomesticRoutes)
                 .Select(service => new ServiceRoutePlan(service.Id, service.RuleSets, service.Name, service.PrecedesDomesticRoutes))])
         {
-            BlockStun = settingsProfile.Privacy.BlockStun
+            Stun = StunPolicyPlan.FromProfile(profile.Privacy, stunProxyOutbound)
         };
     }
 }

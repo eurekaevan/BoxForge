@@ -179,12 +179,6 @@ internal sealed class SingboxConfigValidator : ISingboxConfigValidator
         List<SingboxService> services,
         ValidationContext context)
     {
-        string[] expectedOrigins =
-        [
-            "http://127.0.0.1:9090",
-            "http://localhost:9090"
-        ];
-
         for (var index = 0; index < services.Count; index++)
         {
             if (services[index] is not ApiService api)
@@ -200,13 +194,18 @@ internal sealed class SingboxConfigValidator : ISingboxConfigValidator
                     $"{path}.listen",
                     "sing-box API 必须仅监听 127.0.0.1。"));
             }
-            if (api.ListenPort != 9090)
+            if (api.ListenPort is < 1 or > 65535)
             {
                 context.Diagnostics.Add(new ConfigDiagnostic(
                     "SB067",
                     $"{path}.listen_port",
-                    "sing-box API 监听端口必须是 9090。"));
+                    "sing-box API 监听端口必须为 1–65535。"));
             }
+            string[] expectedOrigins =
+            [
+                $"http://127.0.0.1:{api.ListenPort}",
+                $"http://localhost:{api.ListenPort}"
+            ];
             if (!api.AccessControlAllowOrigin.SequenceEqual(
                     expectedOrigins,
                     StringComparer.Ordinal))

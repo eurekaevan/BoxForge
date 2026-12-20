@@ -36,6 +36,7 @@ public record RouteRule
     [JsonPropertyName("rules")] public List<RouteRule>? Rules { get; init; }
     [JsonPropertyName("inbound")] public List<string>? Inbound { get; init; }
     [JsonPropertyName("ip_version")] public int? IpVersion { get; init; }
+    [JsonPropertyName("process_name")] public List<string>? ProcessName { get; init; }
     [JsonPropertyName("protocol")] public List<string>? Protocol { get; init; }
     [JsonPropertyName("port")] public List<int>? Port { get; init; }
     [JsonPropertyName("network")] public List<string>? Network { get; init; }

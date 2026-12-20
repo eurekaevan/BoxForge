@@ -6,33 +6,55 @@ using BoxForge.Models;
 
 namespace BoxForge.Configuration;
 
-/// <summary>An immutable configuration document with ordered platform overlay layers.</summary>
+/// <summary>An immutable configuration document with source-major per-platform layers.</summary>
 public sealed class BoxForgeProfile
 {
-    private readonly BuiltInProfile data;
-    private readonly ImmutableArray<ImmutableDictionary<TargetPlatform, JsonElement>> platformLayers;
+    private readonly BuiltInProfile rootData;
+    private readonly ImmutableDictionary<TargetPlatform, BuiltInProfile> platformData;
     private readonly ImmutableDictionary<TargetPlatform, ResolvedProfile> resolvedPlatforms;
 
-    internal BoxForgeProfile(BuiltInProfile data,
-        ImmutableArray<ImmutableDictionary<TargetPlatform, JsonElement>> platformLayers = default,
-        string origin = "profile.document")
+    internal BoxForgeProfile(BuiltInProfile data, string origin = "profile.document")
     {
-        this.data = data;
-        this.platformLayers = platformLayers.IsDefault ? [data.Platforms] : platformLayers;
-        try { _ = ResolvedProfile.ValidateDefinitions(data, validateReferences: false); }
+        rootData = data with { Platforms = ImmutableDictionary<TargetPlatform, JsonElement>.Empty };
+        try { _ = ResolvedProfile.ValidateDefinitions(rootData, validateReferences: false); }
         catch (ProfileValidationException ex) { throw ex.AtOrigin(origin); }
-        resolvedPlatforms = Enum.GetValues<TargetPlatform>().ToImmutableDictionary(
-            platform => platform, platform => ResolveCore(platform, null));
+
+        var docs = ImmutableDictionary.CreateBuilder<TargetPlatform, BuiltInProfile>();
+        var resolved = ImmutableDictionary.CreateBuilder<TargetPlatform, ResolvedProfile>();
+        foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
+        {
+            BuiltInProfile selected = rootData;
+            if (data.Platforms.TryGetValue(platform, out var patch))
+            {
+                string path = $"profile.platforms.{platform}";
+                selected = ProfileOverlay.Apply(selected, ReadLayer(patch, path), path, structureValidated: true);
+            }
+            docs.Add(platform, selected);
+            resolved.Add(platform, CreateResolved(selected, platform));
+        }
+        platformData = docs.ToImmutable();
+        resolvedPlatforms = resolved.ToImmutable();
+    }
+
+    private BoxForgeProfile(
+        BuiltInProfile rootData,
+        ImmutableDictionary<TargetPlatform, BuiltInProfile> platformData,
+        ImmutableDictionary<TargetPlatform, ResolvedProfile> resolvedPlatforms)
+    {
+        this.rootData = rootData;
+        this.platformData = platformData;
+        this.resolvedPlatforms = resolvedPlatforms;
     }
 
     public static BoxForgeProfile Default { get; } = new(BuiltInProfile.Default);
 
-    public FeaturesProfile Features => data.Features;
-    public DnsProfile Dns => data.Dns;
-    public RouteProfile Route => data.Route;
-    public TuningProfile Tuning => data.Tuning;
-    public PrivacyProfile Privacy => data.Privacy;
-    public ImmutableArray<ServiceDefinition> Services => data.Route.Services;
+    public LogProfile Log => rootData.Log;
+    public FeaturesProfile Features => rootData.Features;
+    public DnsProfile Dns => rootData.Dns;
+    public RouteProfile Route => rootData.Route;
+    public TuningProfile Tuning => rootData.Tuning;
+    public PrivacyProfile Privacy => rootData.Privacy;
+    public ImmutableArray<ServiceDefinition> Services => rootData.Route.Services;
 
     public ResolvedProfile Resolve(TargetPlatform platform, JsonObject? request = null)
     {
@@ -56,39 +78,33 @@ public sealed class BoxForgeProfile
         catch (JsonException ex) { throw new ProfileValidationException("profile", "profile: 字段类型无效、缺失必填字段或存在未知字段。", ex); }
     }
 
-    private ResolvedProfile ResolveCore(TargetPlatform platform, JsonObject? request)
+    private ResolvedProfile ResolveCore(TargetPlatform platform, JsonObject request)
     {
         ImmutableDictionary<TargetPlatform, JsonObject>? requestLayers = null;
         return ResolveCore(platform, request, ref requestLayers);
     }
 
-    private ResolvedProfile ResolveCore(TargetPlatform platform, JsonObject? request,
+    private ResolvedProfile ResolveCore(TargetPlatform platform, JsonObject request,
         ref ImmutableDictionary<TargetPlatform, JsonObject>? requestLayers)
     {
         try
         {
-            BuiltInProfile selected = data with { Platforms = ImmutableDictionary<TargetPlatform, JsonElement>.Empty };
-            for (int index = 0; index < platformLayers.Length; index++)
-                if (platformLayers[index].TryGetValue(platform, out var patch))
-                {
-                    string path = $"profile.platform_layers[{index}].{platform}";
-                    selected = ProfileOverlay.Apply(selected, ReadLayer(patch, path), path, structureValidated: true);
-                }
-            if (request is not null)
-            {
-                selected = ProfileOverlay.Apply(selected, request, "profile.request");
-                // Preserve root-error precedence while validating all request layers only once.
-                requestLayers ??= ReadPlatformObjects(request, "profile.request");
-                if (requestLayers.TryGetValue(platform, out var platformPatch))
-                {
-                    string path = $"profile.request.platforms.{platform}";
-                    selected = ProfileOverlay.Apply(selected, platformPatch, path, structureValidated: true);
-                }
-            }
-            try { return new ResolvedProfile(selected, platform); }
-            catch (ProfileValidationException ex) { throw ex.AtOrigin($"profile.effective.{platform}"); }
+            JsonObject working = ProfileOverlay.SerializeToObject(platformData[platform]);
+            ProfileOverlay.MergeObject(working, request, "profile.request", structureValidated: false);
+            // Preserve root-error precedence while validating all request platform layers only once.
+            requestLayers ??= ReadPlatformObjects(request, "profile.request");
+            if (requestLayers.TryGetValue(platform, out var platformPatch))
+                ProfileOverlay.MergeObject(working, platformPatch, $"profile.request.platforms.{platform}", structureValidated: true);
+            BuiltInProfile selected = ProfileOverlay.DeserializeRoot(working, "profile.request");
+            return CreateResolved(selected, platform);
         }
         catch (JsonException ex) { throw new ProfileValidationException("profile", "profile: 字段类型无效、缺失必填字段或存在未知字段。", ex); }
+    }
+
+    private static ResolvedProfile CreateResolved(BuiltInProfile selected, TargetPlatform platform)
+    {
+        try { return new ResolvedProfile(selected, platform); }
+        catch (ProfileValidationException ex) { throw ex.AtOrigin($"profile.effective.{platform}"); }
     }
 
     private static JsonObject ReadLayer(JsonElement value, string path)
@@ -104,10 +120,6 @@ public sealed class BoxForgeProfile
         ProfileOverlay.ValidateStructure(layer, typeof(BuiltInProfile), path);
         return layer;
     }
-
-    private static ImmutableDictionary<TargetPlatform, JsonElement> ReadPlatforms(JsonObject patch, string path) =>
-        ReadPlatformObjects(patch, path).ToImmutableDictionary(item => item.Key,
-            item => JsonSerializer.SerializeToElement(item.Value));
 
     private static ImmutableDictionary<TargetPlatform, JsonObject> ReadPlatformObjects(JsonObject patch, string path)
     {
@@ -156,9 +168,25 @@ public sealed class BoxForgeProfile
         ArgumentNullException.ThrowIfNull(overlay);
         try
         {
-            var patch = ProfileOverlay.Snapshot(overlay);
-            var addedLayers = ReadPlatforms(patch, origin);
-            return new BoxForgeProfile(ProfileOverlay.Apply(data, patch, origin), platformLayers.Add(addedLayers), origin);
+            JsonObject patch = ProfileOverlay.Snapshot(overlay);
+            BuiltInProfile nextRoot = ProfileOverlay.Apply(rootData, patch, origin, structureValidated: false);
+            try { _ = ResolvedProfile.ValidateDefinitions(nextRoot, validateReferences: false); }
+            catch (ProfileValidationException ex) { throw ex.AtOrigin(origin); }
+
+            ImmutableDictionary<TargetPlatform, JsonObject> addedLayers = ReadPlatformObjects(patch, origin);
+            var nextPlatformDocs = ImmutableDictionary.CreateBuilder<TargetPlatform, BuiltInProfile>();
+            var nextResolved = ImmutableDictionary.CreateBuilder<TargetPlatform, ResolvedProfile>();
+            foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
+            {
+                JsonObject working = ProfileOverlay.SerializeToObject(platformData[platform]);
+                ProfileOverlay.MergeObject(working, patch, origin, structureValidated: true);
+                if (addedLayers.TryGetValue(platform, out var platformPatch))
+                    ProfileOverlay.MergeObject(working, platformPatch, $"{origin}.platforms.{platform}", structureValidated: true);
+                BuiltInProfile selected = ProfileOverlay.DeserializeRoot(working, origin);
+                nextPlatformDocs.Add(platform, selected);
+                nextResolved.Add(platform, CreateResolved(selected, platform));
+            }
+            return new BoxForgeProfile(nextRoot, nextPlatformDocs.ToImmutable(), nextResolved.ToImmutable());
         }
         catch (ProfileValidationException ex) when (ex.Diagnostics[0].Path == "profile") { throw ex.AtOrigin(origin); }
         catch (JsonException ex) { throw new ProfileValidationException("profile", "profile: 字段类型无效、缺失必填字段或存在未知字段。", ex); }
@@ -168,6 +196,6 @@ public sealed class BoxForgeProfile
     {
         var platforms = Enum.GetValues<TargetPlatform>().ToImmutableDictionary(platform => platform,
             platform => Resolve(platform).ToPlatformSnapshot());
-        return JsonSerializer.Serialize(data with { Platforms = platforms }, BuiltInProfile.SnapshotJsonOptions);
+        return JsonSerializer.Serialize(rootData with { Platforms = platforms }, BuiltInProfile.SnapshotJsonOptions);
     }
 }

@@ -59,7 +59,6 @@ public sealed class RouteProfileBuilderTests
                 [platform.ToString()] = new { dns = new { address_family = addressFamily.ToString() } }
             }
         })!.AsObject());
-        var settings = profile.Resolve(platform).Settings;
         var plan = RouteProfileBuilder.Plan(profile.Resolve(platform));
         string expected = JsonSerializer.Serialize(SingboxRouteEmitter.Emit(RouteProfileBuilder.Plan(profile.Resolve(platform))));
         var first = SingboxRouteEmitter.Emit(plan);
@@ -579,6 +578,10 @@ public sealed class RouteProfileBuilderTests
     [TestCase("sniff_ports_default", "plan.route.sniff_excluded_ports")]
     [TestCase("sniff_port_range", "plan.route.sniff_excluded_ports")]
     [TestCase("sniff_ports_duplicate", "plan.route.sniff_excluded_ports")]
+    [TestCase("block_domain", "plan.route.block.domain[0]")]
+    [TestCase("stun_outbound", "plan.route.stun.outbound")]
+    [TestCase("stun_cidr", "plan.route.stun.ip_cidr[0]")]
+    [TestCase("stun_process", "plan.route.stun.process_name[0]")]
     [TestCase("unknown_family", "plan.route.address_family")]
     public void RouteIntentRejectsInvalidScalarPolicies(string fault, string path)
     {
@@ -589,6 +592,10 @@ public sealed class RouteProfileBuilderTests
             "sniff_ports_default" => plan with { SniffExcludedPorts = default },
             "sniff_port_range" => plan with { SniffExcludedPorts = [0, 65536] },
             "sniff_ports_duplicate" => plan with { SniffExcludedPorts = [443, 443] },
+            "block_domain" => plan with { Block = plan.Block with { Domain = ["*.bad.example"] } },
+            "stun_outbound" => plan with { Stun = plan.Stun with { Outbound = (StunAllowOutbound)99 } },
+            "stun_cidr" => plan with { Stun = plan.Stun with { IpCidr = ["192.0.2.1/24"] } },
+            "stun_process" => plan with { Stun = plan.Stun with { ProcessName = ["bad/name.exe"] } },
             _ => plan with { AddressFamily = (AddressFamilyPolicy)(-1) }
         };
         var error = Assert.Throws<ConfigValidationException>(plan.Validate)!;

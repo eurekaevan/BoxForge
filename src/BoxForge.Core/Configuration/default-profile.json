@@ -10,7 +10,9 @@
         "selection_mode": "SequentialFallback"
       },
       "route": {
-        "strict_route": null
+        "tun": {
+          "strict_route": null
+        }
       },
       "tuning": {
         "tcp_keep_alive": null,
@@ -20,8 +22,10 @@
     },
     "Linux": {
       "route": {
-        "auto_redirect": true,
-        "multi_queue": true
+        "tun": {
+          "auto_redirect": true,
+          "multi_queue": true
+        }
       }
     },
     "Windows": {
@@ -29,60 +33,69 @@
         "tailscale": {
           "taildrop_directory": "$USERPROFILE\\Downloads\\Taildrop"
         }
+      },
+      "privacy": {
+        "stun_allow": {
+          "proxy_group": "games",
+          "process_name": { "append": ["Warframe.x64.exe"] }
+        }
       }
     }
+  },
+  "log": {
+    "level": "Warn"
   },
   "features": {
     "tailscale": {
       "enabled": true,
-      "taildrop_directory": "$HOME/Downloads/Taildrop"
+      "taildrop_directory": "$HOME/Downloads/Taildrop",
+      "accept_routes": true,
+      "on_demand": true
     },
     "api": {
-      "enabled": false
+      "enabled": false,
+      "listen_port": 9090
     }
   },
   "dns": {
     "address_family": "Ipv4Only",
     "address_mode": "RealIp",
+    "local_domain_suffixes": [
+      "home.arpa",
+      "internal",
+      "lan",
+      "local",
+      "localdomain",
+      "localhost"
+    ],
     "fakeip": {
       "inet4_range": "198.18.0.0/15",
       "inet6_range": "2001:2::/48",
       "realip_domains": [],
-      "realip_domain_suffixes": [
-        "home.arpa",
-        "internal",
-        "lan",
-        "local",
-        "localdomain",
-        "localhost"
-      ]
+      "realip_domain_suffixes": []
     },
     "selection_mode": "ParallelFastest",
     "timeout": "3s",
     "cache_capacity": 4096,
-    "control_resolver": "alidns",
-    "resolvers": [
-      {
-        "id": "alidns",
+    "control_resolver": "DomesticPrimary",
+    "resolvers": {
+      "domestic_primary": {
         "server": "223.5.5.5",
         "server_name": "dns.alidns.com"
       },
-      {
-        "id": "alidns-secondary",
+      "domestic_secondary": {
         "server": "223.6.6.6",
         "server_name": "dns.alidns.com"
       },
-      {
-        "id": "cloudflare",
+      "proxy_primary": {
         "server": "1.1.1.1",
         "server_name": "cloudflare-dns.com"
       },
-      {
-        "id": "google",
+      "proxy_secondary": {
         "server": "8.8.8.8",
         "server_name": "dns.google"
       }
-    ]
+    }
   },
   "route": {
     "block": {
@@ -206,21 +219,25 @@
       }
     ],
     "main_default_region": "us",
-    "sniff_timeout": "300ms",
-    "sniff_excluded_ports": [
-      21,
-      22,
-      2525,
-      3306,
-      5900
-    ],
-    "tun_addresses": [
-      "172.19.0.1/30",
-      "fd32:f937:4cd0:1::1/126"
-    ],
-    "strict_route": true,
-    "auto_redirect": null,
-    "multi_queue": null
+    "sniff": {
+      "timeout": "300ms",
+      "excluded_ports": [
+        21,
+        22,
+        2525,
+        3306,
+        5900
+      ]
+    },
+    "tun": {
+      "addresses": [
+        "172.19.0.1/30",
+        "fd32:f937:4cd0:1::1/126"
+      ],
+      "strict_route": true,
+      "auto_redirect": null,
+      "multi_queue": null
+    }
   },
   "tuning": {
     "connect_timeout": "5s",
@@ -232,6 +249,14 @@
     "url_test_idle_timeout": "30m"
   },
   "privacy": {
-    "block_stun": true
+    "block_stun": true,
+    "stun_allow": {
+      "outbound": "Proxy",
+      "proxy_group": null,
+      "domain": [],
+      "domain_suffix": [],
+      "ip_cidr": [],
+      "process_name": []
+    }
   }
 }

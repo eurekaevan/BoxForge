@@ -7,15 +7,15 @@ internal static class OutboundTuningPolicy
     private static readonly Hysteria2HopInterval DefaultHysteria2Hop = new(30, 60);
     private const Hysteria2BbrProfile DefaultHysteria2Bbr = Hysteria2BbrProfile.Standard;
 
-    internal static ProxyNode Apply(ProxyNode node, PlatformProfile profile)
+    internal static ProxyNode Apply(ProxyNode node, TuningProfile tuning)
     {
         ProxyNode tuned = node with
         {
             Connection = node.Connection with
             {
-                ConnectTimeout = node.Connection.ConnectTimeout ?? profile.ConnectTimeout,
-                TcpKeepAlive = node.Connection.TcpKeepAlive ?? profile.TcpKeepAlive,
-                TcpKeepAliveInterval = node.Connection.TcpKeepAliveInterval ?? profile.TcpKeepAliveInterval
+                ConnectTimeout = node.Connection.ConnectTimeout ?? tuning.ConnectTimeout,
+                TcpKeepAlive = node.Connection.TcpKeepAlive ?? tuning.TcpKeepAlive,
+                TcpKeepAliveInterval = node.Connection.TcpKeepAliveInterval ?? tuning.TcpKeepAliveInterval
             }
         };
         ProxyNode result = tuned is Hysteria2Node hysteria2
@@ -31,5 +31,4 @@ internal static class OutboundTuningPolicy
         result.Validate();
         return result;
     }
-
 }

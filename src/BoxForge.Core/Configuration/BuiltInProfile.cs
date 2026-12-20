@@ -8,6 +8,7 @@ namespace BoxForge.Configuration;
 
 internal sealed record BuiltInProfile(
     ImmutableDictionary<TargetPlatform, JsonElement> Platforms,
+    LogProfile Log,
     FeaturesProfile Features,
     DnsProfile Dns,
     RouteProfile Route,
@@ -48,5 +49,4 @@ internal sealed record BuiltInProfile(
             ?? throw new InvalidOperationException("缺少内置 profile 资源。");
         return Load(source);
     }
-
 }

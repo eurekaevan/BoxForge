@@ -7,7 +7,7 @@ public static class GenerateCommandParser
     public const string Usage =
         "用法: dotnet run -- generate [--input-dir <目录>] " +
         "[--output-dir <目录>] [--platform Android|Linux|Windows|all] [--profile <文件>] [--core <sing-box 路径>]\n" +
-        "      dotnet run -- profile show --resolved [--profile <文件>]";
+        "      dotnet run -- profile show --resolved [--platform Android|Linux|Windows|all] [--profile <文件>]";
 
     private static readonly IReadOnlyList<TargetPlatform> AllPlatforms =
     [
@@ -51,7 +51,7 @@ public static class GenerateCommandParser
                 option = argument;
             }
 
-            if (showProfile ? option is not ("--profile" or "--resolved")
+            if (showProfile ? option is not ("--profile" or "--resolved" or "--platform")
                 : option is not ("--input-dir" or "--output-dir" or "--platform" or "--profile" or "--core"))
             {
                 return GenerateCommandParseResult.Failure(

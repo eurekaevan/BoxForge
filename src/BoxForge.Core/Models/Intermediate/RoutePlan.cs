@@ -14,10 +14,10 @@ internal sealed record RoutePlan(
     IReadOnlyList<RuleSetPlan> RuleSets,
     string SniffTimeout,
     ImmutableArray<int> SniffExcludedPorts,
-    DomainBlockProfile Block,
+    DomainBlockPlan Block,
     ImmutableArray<ServiceRoutePlan> Services)
 {
-    public bool BlockStun { get; init; } = true;
+    internal StunPolicyPlan Stun { get; init; } = StunPolicyPlan.Default;
 
     internal void Validate()
     {
@@ -37,6 +37,14 @@ internal sealed record RoutePlan(
         else if (SniffExcludedPorts.Any(port => port is < 1 or > 65535)
             || SniffExcludedPorts.Distinct().Count() != SniffExcludedPorts.Length)
             diagnostics.Add(new("IR008", "plan.route.sniff_excluded_ports", "Sniff 排除端口必须有效且唯一。"));
+        if (Block is null)
+            diagnostics.Add(new("IR008", "plan.route.block", "路由域名阻断计划不能为 null。"));
+        else
+            Block.CollectDiagnostics("plan.route.block", diagnostics);
+        if (Stun is null)
+            diagnostics.Add(new("IR008", "plan.route.stun", "STUN 策略计划不能为 null。"));
+        else
+            Stun.CollectDiagnostics("plan.route.stun", diagnostics);
 
         var tags = new HashSet<string>(StringComparer.Ordinal);
         for (int sourceIndex = 0; sourceIndex < RuleSets.Count; sourceIndex++)
@@ -81,6 +89,71 @@ internal sealed record RoutePlan(
                 for (int scope = 0; scope < service.RuleSets.Length; scope++)
                     if (!tags.Contains(service.RuleSets[scope]))
                         diagnostics.Add(new("IR005", $"{path}.rule_sets[{scope}]", "路由服务引用了未声明的规则集。"));
+        }
+    }
+}
+
+internal sealed record StunPolicyPlan(
+    bool BlockStun,
+    StunAllowOutbound Outbound,
+    string? ProxyOutbound,
+    ImmutableArray<string> Domain,
+    ImmutableArray<string> DomainSuffix,
+    ImmutableArray<string> IpCidr,
+    ImmutableArray<string> ProcessName)
+{
+    internal static readonly StunPolicyPlan Default = new(true, StunAllowOutbound.Proxy, null, [], [], [], []);
+
+    internal bool HasTargets => !Domain.IsDefaultOrEmpty || !DomainSuffix.IsDefaultOrEmpty || !IpCidr.IsDefaultOrEmpty;
+    internal bool HasAllow => BlockStun && (HasTargets || !ProcessName.IsDefaultOrEmpty);
+
+    internal static StunPolicyPlan FromProfile(PrivacyProfile privacy, string? proxyOutbound)
+    {
+        var allow = privacy.StunAllow;
+        return new StunPolicyPlan(
+            privacy.BlockStun,
+            allow.Outbound,
+            proxyOutbound,
+            [.. allow.Domain.Select(domain => domain.ToLowerInvariant())],
+            [.. allow.DomainSuffix.Select(domain => domain.ToLowerInvariant())],
+            allow.IpCidr,
+            allow.ProcessName);
+    }
+
+    internal void CollectDiagnostics(string path, List<ConfigDiagnostic> diagnostics)
+    {
+        if (!Enum.IsDefined(Outbound))
+            diagnostics.Add(new("IR008", path + ".outbound", "STUN 出口策略无效。"));
+        DnsPlan.ValidateDomainList(Domain, path + ".domain", diagnostics);
+        DnsPlan.ValidateDomainList(DomainSuffix, path + ".domain_suffix", diagnostics);
+        if (IpCidr.IsDefault)
+            diagnostics.Add(new("IR008", path + ".ip_cidr", "STUN IP CIDR 列表必须初始化。"));
+        else
+        {
+            var seenCidrs = new HashSet<string>(StringComparer.Ordinal);
+            for (int index = 0; index < IpCidr.Length; index++)
+            {
+                string value = IpCidr[index];
+                if (value is null || value.Contains('%') || !CidrHelper.TryParseCanonical(value, out _))
+                    diagnostics.Add(new("IR008", $"{path}.ip_cidr[{index}]", "STUN IP CIDR 无效。"));
+                else if (!seenCidrs.Add(value))
+                    diagnostics.Add(new("IR011", $"{path}.ip_cidr[{index}]", "STUN IP CIDR 不能重复。"));
+            }
+        }
+        if (ProcessName.IsDefault)
+            diagnostics.Add(new("IR008", path + ".process_name", "STUN 进程名列表必须初始化。"));
+        else
+        {
+            var seenProcesses = new HashSet<string>(StringComparer.Ordinal);
+            for (int index = 0; index < ProcessName.Length; index++)
+            {
+                string name = ProcessName[index];
+                if (string.IsNullOrEmpty(name) || name != name.Trim() || name.Any(char.IsControl)
+                    || name.IndexOfAny(['/', '\\', '*', '?']) >= 0)
+                    diagnostics.Add(new("IR008", $"{path}.process_name[{index}]", "STUN 进程名无效。"));
+                else if (!seenProcesses.Add(name))
+                    diagnostics.Add(new("IR011", $"{path}.process_name[{index}]", "STUN 进程名不能重复。"));
+            }
         }
     }
 }

@@ -61,8 +61,64 @@ public sealed class ProfileHostConfigurationTests
             ["platforms:Linux:platforms:Windows:tuning:connect_timeout"] = "9s"
         }).Build();
         var error = Assert.Throws<ProfileValidationException>(() => ProfileConfiguration.ResolveProfile(configuration))!;
-        Assert.That(error.Diagnostics.Single().Path, Is.EqualTo("profile.host"));
+        Assert.That(error.Diagnostics.Single().Path, Is.EqualTo("profile.host.platforms.Linux"));
         Assert.That(error.Message, Does.Contain("嵌套 platforms"));
+    }
+
+    [Test]
+    public void HostDiagnosticsReportPrecisePathsForUnknownKeysAndConflicts()
+    {
+        var unknown = Assert.Throws<ProfileValidationException>(() => ProfileConfiguration.ResolveProfile(
+            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["dns:fakeip:typo"] = "true"
+            }).Build()))!;
+        var conflict = Assert.Throws<ProfileValidationException>(() => ProfileConfiguration.ResolveProfile(
+            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["features:api"] = "{}",
+                ["features:api:enabled"] = "true"
+            }).Build()))!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(unknown.Diagnostics.Single().Path, Is.EqualTo("profile.host.dns.fakeip[unknown]"));
+            Assert.That(conflict.Diagnostics.Single().Path, Is.EqualTo("profile.host.features.api"));
+        });
+    }
+
+    [Test]
+    public void HostRootOverridesBuiltInPlatformDefaultsUnderSourceMajorLayering()
+    {
+        using var provider = CreateProvider(new Dictionary<string, string?>
+        {
+            ["log:level"] = "Debug",
+            ["features:api:listen_port"] = "9191",
+            ["features:tailscale:accept_routes"] = "false",
+            ["features:tailscale:on_demand"] = "false",
+            ["route:tun:auto_redirect"] = "false",
+            ["route:tun:multi_queue"] = "false",
+            ["dns:selection_mode"] = "ParallelFastest",
+            ["dns:control_resolver"] = "DomesticSecondary",
+            ["dns:resolvers:proxy_primary:server"] = "9.9.9.9",
+            ["dns:resolvers:proxy_primary:server_name"] = "dns.quad9.net",
+            ["tuning:url_test_interval"] = "2m"
+        });
+        var profile = provider.GetRequiredService<BoxForgeProfile>();
+        var linux = profile.Resolve(TargetPlatform.Linux);
+        var android = profile.Resolve(TargetPlatform.Android);
+        Assert.Multiple(() =>
+        {
+            Assert.That(linux.Log.Level, Is.EqualTo(SingboxLogLevel.Debug));
+            Assert.That(linux.Features.Api.ListenPort, Is.EqualTo(9191));
+            Assert.That(linux.Features.Tailscale.AcceptRoutes, Is.False);
+            Assert.That(linux.Features.Tailscale.OnDemand, Is.False);
+            Assert.That(linux.Route.Tun.AutoRedirect, Is.False);
+            Assert.That(linux.Route.Tun.MultiQueue, Is.False);
+            Assert.That(android.Dns.SelectionMode, Is.EqualTo(DnsResolverSelectionMode.ParallelFastest));
+            Assert.That(android.Dns.ControlResolver, Is.EqualTo(DnsControlResolver.DomesticSecondary));
+            Assert.That(android.Dns.Resolvers.ProxyPrimary, Is.EqualTo(new DnsResolverEndpoint("9.9.9.9", "dns.quad9.net")));
+            Assert.That(android.Tuning.UrlTestInterval, Is.EqualTo("2m"));
+        });
     }
 
     [Test]
@@ -110,8 +166,8 @@ public sealed class ProfileHostConfigurationTests
         {
             [prefix + "features:api"] = "{\"enabled\":true}",
             [prefix + "features:tailscale:enabled"] = " FALSE ",
-            [prefix + "route:strict_route"] = strictRoute,
-            [prefix + "route:sniff_excluded_ports"] = "{\"replace\":[22,3306]}",
+            [prefix + "route:tun:strict_route"] = strictRoute,
+            [prefix + "route:sniff:excluded_ports"] = "{\"replace\":[22,3306]}",
             [prefix + "dns:address_family"] = "DualStack",
             [prefix + "dns:cache_capacity"] = "1234",
             [prefix + "tuning:url_test_tolerance"] = "123"
@@ -123,19 +179,20 @@ public sealed class ProfileHostConfigurationTests
         {
             Assert.That(profile.Features.Api.Enabled, Is.True);
             Assert.That(profile.Features.Tailscale.Enabled, Is.False);
-            Assert.That(profile.Settings.StrictRoute, Is.EqualTo(strictRoute == "null" ? (bool?)null : true));
-            Assert.That(profile.Settings.AddressFamily, Is.EqualTo(AddressFamilyPolicy.DualStack));
+            Assert.That(profile.Route.Tun.StrictRoute, Is.EqualTo(strictRoute == "null" ? (bool?)null : true));
+            Assert.That(profile.Dns.AddressFamily, Is.EqualTo(AddressFamilyPolicy.DualStack));
             Assert.That(snapshot.GetProperty("dns").GetProperty("cache_capacity").GetUInt32(), Is.EqualTo(1234));
             Assert.That(profile.Tuning.UrlTestTolerance, Is.EqualTo(123));
-            Assert.That(snapshot.GetProperty("route").GetProperty("sniff_excluded_ports").EnumerateArray().Select(item => item.GetInt32()),
+            Assert.That(snapshot.GetProperty("route").GetProperty("sniff").GetProperty("excluded_ports").EnumerateArray().Select(item => item.GetInt32()),
                 Is.EqualTo(new[] { 22, 3306 }));
+            Assert.That(snapshot.TryGetProperty("platforms", out _), Is.False);
         });
     }
 
     [TestCase("features:api:enabled", "123")]
     [TestCase("tuning:url_test_tolerance", "true")]
     [TestCase("tuning:url_test_tolerance", "1.5")]
-    [TestCase("route:sniff_excluded_ports", "[22]")]
+    [TestCase("route:sniff:excluded_ports", "[22]")]
     [TestCase("features:api", "true")]
     [TestCase("features:api", "{invalid")]
     public void HostTypedValuesRejectInvalidTypes(string path, string value)
@@ -227,9 +284,10 @@ public sealed class ProfileHostConfigurationTests
         IConfiguration environment = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Profile"] = "profile.json",
+            ["log:level"] = "Info",
             ["features:api:enabled"] = "true",
             ["dns:timeout"] = "7s",
-            ["route:sniff_timeout"] = "400ms",
+            ["route:sniff:timeout"] = "400ms",
             ["tuning:connect_timeout"] = "8s",
             ["privacy"] = "{}",
             ["platforms:Android:features:tailscale:enabled"] = "false"
@@ -296,12 +354,12 @@ public sealed class ProfileHostConfigurationTests
     {
         using var provider = CreateProvider(new Dictionary<string, string?>
         {
-            ["route:sniff_excluded_ports"] = "{\"replace\":[25,465]}",
+            ["route:sniff:excluded_ports"] = "{\"replace\":[25,465]}",
             ["route:block:domain_suffix"] = "{\"replace\":[\"custom.example\"]}"
         });
         var profile = provider.GetRequiredService<BoxForgeProfile>().Resolve(TargetPlatform.Linux);
         using var json = JsonDocument.Parse(profile.ToResolvedJson());
-        Assert.That(json.RootElement.GetProperty("route").GetProperty("sniff_excluded_ports").EnumerateArray()
+        Assert.That(json.RootElement.GetProperty("route").GetProperty("sniff").GetProperty("excluded_ports").EnumerateArray()
             .Select(port => port.GetInt32()), Is.EqualTo(new[] { 25, 465 }));
         Assert.That(json.RootElement.GetProperty("route").GetProperty("block").GetProperty("domain_suffix")[0].GetString(),
             Is.EqualTo("custom.example"));

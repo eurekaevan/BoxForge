@@ -15,8 +15,12 @@ internal sealed class SingboxConfigBuilder : ISingboxConfigBuilder
     public SingboxConfig Build(ConfigurationPlan plan, string? cacheId)
     {
         plan.Validate();
-        var endpoints = TailscaleEndpointBuilder.Emit(plan.TaildropDirectory, plan.TailscaleEndpointEnabled);
-        var services = SingboxApiServiceBuilder.Emit(plan.ApiServiceEnabled);
+        var endpoints = TailscaleEndpointBuilder.Emit(
+            plan.TaildropDirectory,
+            plan.TailscaleEndpointEnabled,
+            plan.TailscaleAcceptRoutes,
+            plan.TailscaleOnDemand);
+        var services = SingboxApiServiceBuilder.Emit(plan.ApiServiceEnabled, plan.ApiListenPort);
         var httpClients = plan.HttpClients.Select(client => new HttpClientConfig
         {
             Tag = client.Name,
@@ -43,7 +47,7 @@ internal sealed class SingboxConfigBuilder : ISingboxConfigBuilder
 
         return new SingboxConfig
         {
-            Log = new LogConfig { Level = "warn", Timestamp = true },
+            Log = new LogConfig { Level = FormatLogLevel(plan.LogLevel), Timestamp = true },
             Dns = SingboxDnsEmitter.Emit(plan.Dns),
             HttpClients = httpClients,
             Inbounds = InboundBuilder.Emit(plan.Tun),
@@ -54,4 +58,16 @@ internal sealed class SingboxConfigBuilder : ISingboxConfigBuilder
             Experimental = ExperimentalBuilder.Build(cacheId, plan.Dns.AddressMode)
         };
     }
+
+    private static string FormatLogLevel(SingboxLogLevel level) => level switch
+    {
+        SingboxLogLevel.Trace => "trace",
+        SingboxLogLevel.Debug => "debug",
+        SingboxLogLevel.Info => "info",
+        SingboxLogLevel.Warn => "warn",
+        SingboxLogLevel.Error => "error",
+        SingboxLogLevel.Fatal => "fatal",
+        SingboxLogLevel.Panic => "panic",
+        _ => throw new ArgumentOutOfRangeException(nameof(level), level, null)
+    };
 }

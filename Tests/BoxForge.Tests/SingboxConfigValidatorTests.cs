@@ -526,7 +526,7 @@ public sealed class SingboxConfigValidatorTests
                 {
                     Tag = "api",
                     Listen = "0.0.0.0",
-                    ListenPort = 8080,
+                    ListenPort = 0,
                     AccessControlAllowOrigin = ["*"],
                     AccessControlAllowPrivateNetwork = true,
                     Dashboard = new ApiDashboardConfig
@@ -542,10 +542,53 @@ public sealed class SingboxConfigValidatorTests
         AssertDiagnostics(
             config,
             new("SB066", "services[0].listen", "sing-box API 必须仅监听 127.0.0.1。"),
-            new("SB067", "services[0].listen_port", "sing-box API 监听端口必须是 9090。"),
+            new("SB067", "services[0].listen_port", "sing-box API 监听端口必须为 1–65535。"),
             new("SB068", "services[0].access_control_allow_origin", "sing-box API 只允许固定的本机 Dashboard origin。"),
             new("SB069", "services[0].access_control_allow_private_network", "sing-box API 不得允许浏览器私网跨域访问。"),
             new("SB071", "services[0].dashboard.http_client", "引用了不存在的 HTTP client。"));
+    }
+
+    [Test]
+    public void ApiServiceCustomPortRequiresMatchingLoopbackOrigins()
+    {
+        SingboxConfig valid = CreateValidConfig();
+        var client = new HttpClientConfig
+        {
+            Tag = HttpClientTags.DashboardDirect,
+            DomainResolver = new DnsResolverOptions
+            {
+                Server = valid.Dns.Servers[0].Tag!,
+                DisableOptimisticCache = true
+            }
+        };
+        var service = new ApiService
+        {
+            Tag = "api",
+            Listen = "127.0.0.1",
+            ListenPort = 9191,
+            AccessControlAllowOrigin = ["http://127.0.0.1:9191", "http://localhost:9191"],
+            AccessControlAllowPrivateNetwork = false,
+            Dashboard = new ApiDashboardConfig
+            {
+                Enabled = true,
+                Path = "dashboard",
+                HttpClient = HttpClientTags.DashboardDirect
+            }
+        };
+        SingboxConfig custom = valid with
+        {
+            HttpClients = [.. valid.HttpClients, client],
+            Services = [service]
+        };
+        Assert.DoesNotThrow(() => validator.Validate(custom, AddressFamilyPolicy.DualStack));
+
+        SingboxConfig mismatched = custom with
+        {
+            Services = [service with { AccessControlAllowOrigin = ["http://127.0.0.1:9090", "http://localhost:9090"] }]
+        };
+        AssertDiagnostics(
+            mismatched,
+            new ConfigDiagnostic("SB068", "services[0].access_control_allow_origin", "sing-box API 只允许固定的本机 Dashboard origin。"));
     }
 
     [Test]

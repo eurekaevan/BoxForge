@@ -5,7 +5,7 @@ namespace BoxForge.Builders.Components;
 
 internal static class TailscaleEndpointBuilder
 {
-    internal static List<Endpoint> Emit(string taildropDirectory, bool enabled)
+    internal static List<Endpoint> Emit(string taildropDirectory, bool enabled, bool acceptRoutes = true, bool onDemand = true)
     {
         if (!enabled)
         {
@@ -18,8 +18,8 @@ internal static class TailscaleEndpointBuilder
             {
                 Tag = SingboxTags.TailscaleEndpoint,
                 StateDirectory = SingboxTags.TailscaleStateDirectory,
-                AcceptRoutes = true,
-                OnDemand = true,
+                AcceptRoutes = acceptRoutes,
+                OnDemand = onDemand,
                 TaildropDirectory = taildropDirectory
             }
         ];

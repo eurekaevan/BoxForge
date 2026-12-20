@@ -29,7 +29,13 @@ internal static class CidrHelper
         return true;
     }
 
-    internal static bool TryParseCanonical(string? value, out Cidr cidr)
+    internal static bool TryParseCanonical(string? value, out Cidr cidr) =>
+        TryParseCanonical(value, requireZeroHostBits: true, out cidr);
+
+    internal static bool TryParseCanonicalAddressPrefix(string? value, out Cidr cidr) =>
+        TryParseCanonical(value, requireZeroHostBits: false, out cidr) && cidr.PrefixLength >= 1;
+
+    private static bool TryParseCanonical(string? value, bool requireZeroHostBits, out Cidr cidr)
     {
         cidr = default;
         if (string.IsNullOrWhiteSpace(value)) return false;
@@ -43,7 +49,7 @@ internal static class CidrHelper
             || parts[1] != prefix.ToString(CultureInfo.InvariantCulture))
             return false;
         byte[] network = address.GetAddressBytes();
-        if (!HostBitsAreZero(network, prefix)) return false;
+        if (requireZeroHostBits && !HostBitsAreZero(network, prefix)) return false;
         cidr = new Cidr(address.AddressFamily, network, prefix);
         return true;
     }

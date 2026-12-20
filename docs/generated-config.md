@@ -46,7 +46,7 @@ Windows/Android 省略该字段。实际吞吐收益尚未验证，可按
 所有平台直连规则统一使用 `DIRECT`，不为私网或国内目标生成额外的 L3 转发层，
 也不生成 `bridge` outbound 或 `bypass` 规则。
 
-TUN 默认 IPv6 地址为 `fd32:f937:4cd0:1::1/126`，可通过 `route.tun_addresses` 替换。
+TUN 默认 IPv6 地址为 `fd32:f937:4cd0:1::1/126`，可通过 `route.tun.addresses` 替换。
 ULA 前缀由安全随机源一次生成并固定在内置 profile 中，三个平台共用；生成配置时不会重新随机选择。
 该默认值降低与其他软件通用前缀碰撞的概率，不保证每个部署唯一；与已有网络冲突时应在部署 profile 中覆盖。
 默认 `Ipv4Only` 为全局 IPv4：保留双栈 TUN 捕获，但 AAAA 查询无条件返回空答，
@@ -61,12 +61,12 @@ TUN 捕获地址本身不代表 IPv6 连通能力。
 `strategy: ipv4_only` 并禁用 optimistic cache。省略该字段的节点继承平台策略；
 `Ipv4Only` 下继承已有的全局控制面 IPv4 限制，不重复生成节点 resolver。其他 `ip-version` 值仍拒绝。
 
-`route.auto_redirect` 仅控制 TUN 的内核重定向实现，不改变路由规则或直连行为。
+`route.tun.auto_redirect` 仅控制 TUN 的内核重定向实现，不改变路由规则或直连行为。
 `auto_redirect: true` 支持 Linux 和 root Android；Android 需要 root 服务或 root shell，普通 VPN 客户端不支持。
 Windows 的 `auto_redirect: true` 在 profile 校验时拒绝。
 Windows、Android 默认 `auto_redirect` 为 `null`。
 
-三个平台默认生成 Tailscale endpoint，并启用 `on_demand: true`。启用时，
+三个平台默认生成 Tailscale endpoint，并默认启用 `accept_routes: true` 和 `on_demand: true`（均可通过 `features.tailscale` 调整）。启用时，
 `taildrop_directory` 来自有效平台 profile：默认 Android 使用
 SFA 工作目录下的 `Taildrop`，Windows 使用
 `$USERPROFILE\Downloads\Taildrop`，Linux 使用 `$HOME/Downloads/Taildrop`。环境
@@ -101,13 +101,13 @@ Tailscale；未命中的私网地址仍按原策略走 DIRECT。
   `inet6_range` 并匹配 A/AAAA。地址池必须位于保留用途范围，且至少包含 1024 个可用地址；
   IPv6 仅允许基准测试保留范围 `2001:2::/48`，不使用普通私网 ULA。
   FakeIP 只匹配 A/AAAA，HTTPS/SVCB 等非地址查询仍走真实 DoH。
-  固定本地命名空间通过 `type: local` 的 `dns-local` 交给系统 DNS，两种地址模式均生效；
-  自定义 RealIP 例外继续使用同池真实主备解析。没有非本地 RealIP 例外时（包括默认配置）省略不可达的非国内 A/AAAA 真实地址块，
+  本地域名后缀来自 `dns.local_domain_suffixes`（默认 6 个本地命名空间），通过 `type: local` 的 `dns-local` 交给系统 DNS，两种地址模式均生效；清空时省略 `dns-local`。
+  自定义 RealIP 例外（`dns.fakeip.realip_domains`／`realip_domain_suffixes`，默认均为空）继续使用同池真实主备解析。没有非本地 RealIP 例外时（包括默认配置）省略不可达的非国内 A/AAAA 真实地址块，
   全局 FakeIP 规则仅有查询类型条件时直接输出普通规则。
   已获得合成地址的连接可能降低 `cnip` 纯 IP 规则的覆盖，
   详见[DNS 分类与回退](routing-and-dns.md#dns-分类与控制面解析)。
 - 代理节点和 Tailscale endpoint 继承
-  `route.default_domain_resolver`：使用 `dns.control_resolver` 选择直连 tag（默认 `dns-direct-alidns`，可改为 `dns-direct-alidns-secondary`）、禁用 optimistic
+  `route.default_domain_resolver`：使用 `dns.control_resolver` 选择直连角色（默认 `DomesticPrimary` → `dns-direct-alidns`，可改为 `DomesticSecondary` → `dns-direct-alidns-secondary`）、禁用 optimistic
   过期缓存。`Ipv4Only` 强制该 resolver 使用 `ipv4_only`，使节点连接、
   rule-set 下载等代理控制面不依赖 IPv6，其域名解析不进入 client DNS 分类规则；仅 `DualStack` 不强制。
   `Ipv4Only` 在生成时拒绝 IPv6 字面量代理节点；DIRECT 显式绑定同一 DNS tag，`DualStack` 使用 `prefer_ipv4`，`Ipv4Only` 保持 `ipv4_only`。
@@ -219,7 +219,7 @@ Tailscale；未命中的私网地址仍按原策略走 DIRECT。
   域名识别能力。自定义端口上的静默客户端仍可能等待超时；将 Web 服务部署到
   上述排除端口时，只能依靠 DNS 映射等已有信息进行域名分流。
 - 默认对未被前置规则处理的 UDP 流量同时嗅探
-  QUIC 和 STUN，并拒绝识别出的 STUN 协议；不根据 3478、3479、19302 或
+  QUIC 和 STUN，并拒绝未命中[白名单](configuration.md#stun-白名单)的 STUN；不根据 3478、3479、19302 或
   19303 等固定端口拒绝普通 UDP 流量。关闭 `privacy.block_stun` 后仅嗅探 QUIC，STUN 走普通分流。
 - TCP、UDP 的所有端口均按优先服务 → 国内直连 → 普通服务 → 最终出口分流。
   UDP/443 不因端口统一拒绝，也不强制 QUIC 回退 TCP；已启用的 STUN 拒绝、广告以及 `Ipv4Only` 的 IPv6 拒绝仍生效。
@@ -387,7 +387,7 @@ revision `f2f39e661e5cdc0afa08e5b5a35a2b8a0b736798`。版本、revision 与归�
 <!-- BEGIN GENERATED:api-setting -->
 API 默认 `features.api.enabled = false`。将该键设为 `true`
 （环境变量 `BOXFORGE_features__api__enabled=true`）后，顶层增加一个仅监听
-`127.0.0.1:9090` 的 `api` service，并启用工作目录下的 `dashboard`。
+`127.0.0.1` 的 `api` service（默认端口 `9090`，可通过 `features.api.listen_port` 调整），并启用工作目录下的 `dashboard`。
 <!-- END GENERATED:api-setting -->
 Dashboard 下载使用独立的 `http-dashboard-direct` 直连 HTTP client；允许的浏览器
 origin 被限制为同端口的 `127.0.0.1` 与 `localhost`，

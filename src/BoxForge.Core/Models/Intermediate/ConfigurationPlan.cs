@@ -20,6 +20,10 @@ internal sealed record ConfigurationPlan(
     bool ApiServiceEnabled,
     IReadOnlyList<HttpClientPlan> HttpClients)
 {
+    internal SingboxLogLevel LogLevel { get; init; } = SingboxLogLevel.Warn;
+    internal bool TailscaleAcceptRoutes { get; init; } = true;
+    internal bool TailscaleOnDemand { get; init; } = true;
+    internal int ApiListenPort { get; init; } = 9090;
     internal required ImmutableDictionary<string, DomainResolverPlan> NodeResolvers { get; init; }
     internal required DomainResolverPlan DirectResolver { get; init; }
 
@@ -29,6 +33,12 @@ internal sealed record ConfigurationPlan(
         Groups.CollectDiagnostics(diagnostics);
         Dns.CollectDiagnostics(diagnostics);
         Route.CollectDiagnostics(diagnostics);
+        if (!Enum.IsDefined(LogLevel))
+            diagnostics.Add(new("IR008", "plan.log.level", "日志级别无效。"));
+        if (ApiServiceEnabled && ApiListenPort is < 1 or > 65535)
+            diagnostics.Add(new("IR008", "plan.services.api.listen_port", "API 监听端口必须为 1–65535。"));
+        if (TailscaleEndpointEnabled && (string.IsNullOrWhiteSpace(TaildropDirectory) || TaildropDirectory.Any(char.IsControl)))
+            diagnostics.Add(new("IR008", "plan.endpoints.tailscale.taildrop_directory", "Taildrop 目录无效。"));
         if (Dns.AddressMode == DnsAddressMode.FakeIp && Dns.FakeIp is { } fakeIp && !Tun.Addresses.IsDefault)
             foreach (string? value in new[] { fakeIp.Inet4Range, fakeIp.Inet6Range })
                 if (CidrHelper.TryParseCanonical(value, out Cidr range))
@@ -70,6 +80,8 @@ internal sealed record ConfigurationPlan(
         if (Route.TailscaleEnabled && !TailscaleEndpointEnabled)
             diagnostics.Add(new("IR004", "plan.route.tailscale_enabled", "Tailscale 路由需要已声明的 endpoint。"));
         Require(targets, Route.FinalOutbound, "IR003", "plan.route.final_outbound");
+        if (Route.Stun?.ProxyOutbound is { } stunProxy)
+            Require(targets, stunProxy, "IR003", "plan.route.stun.proxy_outbound");
         Require(targets, SingboxTags.DirectOutbound, "IR003", "plan.route.direct");
         for (int index = 0; !Route.Services.IsDefault && index < Route.Services.Length; index++)
             if (Route.Services[index] is { } service)

@@ -48,7 +48,11 @@ try
 
     if (parsed.Options!.ShowResolved)
     {
-        Console.WriteLine(host.Services.GetRequiredService<BoxForgeProfile>().ToResolvedJson());
+        var profile = host.Services.GetRequiredService<BoxForgeProfile>();
+        string json = parsed.Options.Platforms.Count == 1
+            ? profile.Resolve(parsed.Options.Platforms[0]).ToResolvedJson()
+            : profile.ToResolvedJson();
+        Console.WriteLine(json);
         return;
     }
 

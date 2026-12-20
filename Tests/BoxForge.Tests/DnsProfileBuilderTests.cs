@@ -41,7 +41,6 @@ public sealed class DnsProfileBuilderTests
                 [platform.ToString()] = new { dns = new { address_family = addressFamily.ToString() } }
             }
         })!.AsObject());
-        var settings = profile.Resolve(platform).Settings;
         var plan = DnsProfileBuilder.Plan(profile.Resolve(platform));
         string expected = JsonSerializer.Serialize(SingboxDnsEmitter.Emit(DnsProfileBuilder.Plan(profile.Resolve(platform))));
         var first = SingboxDnsEmitter.Emit(plan);
@@ -70,7 +69,7 @@ public sealed class DnsProfileBuilderTests
         {
             Assert.That(JsonSerializer.Serialize(SingboxDnsEmitter.Emit(plan)), Is.EqualTo(expected));
             Assert.That(plan.AddressFamily, Is.EqualTo(addressFamily));
-            Assert.That(plan.SelectionMode, Is.EqualTo(settings.DnsSelectionMode));
+            Assert.That(plan.SelectionMode, Is.EqualTo(profile.Resolve(platform).Dns.SelectionMode));
             Assert.That(plan.TailscaleEnabled, Is.True);
             Assert.That(DnsProfileBuilder.Plan(profile.Resolve(platform)).TailscaleEnabled, Is.True);
             Assert.That(DnsProfileBuilder.Plan(changedProfile.Resolve(platform)).TailscaleEnabled, Is.False);
@@ -525,7 +524,7 @@ public sealed class DnsProfileBuilderTests
         TargetPlatform platform,
         DnsResolverSelectionMode expected)
     {
-        Assert.That(BoxForgeProfile.Default.Resolve(platform).Settings.DnsSelectionMode, Is.EqualTo(expected));
+        Assert.That(BoxForgeProfile.Default.Resolve(platform).Dns.SelectionMode, Is.EqualTo(expected));
     }
 
     [TestCase(TargetPlatform.Android, AddressFamilyPolicy.Ipv4Only, DnsStrategy.Ipv4Only, true)]
@@ -647,7 +646,8 @@ public sealed class DnsProfileBuilderTests
               {"id":"late","name":"Late service","default_region":"hk","rule_sets":["ai"],"precedes_domestic_routes":false},
               {"id":"first","name":"First service","default_region":"jp","rule_sets":["ai"],"precedes_domestic_routes":true},
               {"id":"second","name":"Second service","default_region":"us","rule_sets":["ai"],"precedes_domestic_routes":true}
-            ]}}}
+            ]}},
+             "privacy":{"stun_allow":{"proxy_group":null}}}
             """)!.AsObject());
         var plan = DnsProfileBuilder.Plan(profile.Resolve(TargetPlatform.Linux));
         var dns = SingboxDnsEmitter.Emit(plan);
@@ -699,7 +699,7 @@ public sealed class DnsProfileBuilderTests
             """)!.AsObject());
         var request = JsonNode.Parse("""
             {"route":{"services":{"patch":[{"id":"ai","name":"Request AI"}]}},
-             "dns":{"resolvers":{"patch":[{"id":"cloudflare","server":"1.0.0.1"}]}}}
+             "dns":{"resolvers":{"proxy_primary":{"server":"1.0.0.1"}}}}
             """)!.AsObject();
         var effective = profile.Resolve(TargetPlatform.Linux, request);
         var plan = DnsProfileBuilder.Plan(effective);
@@ -848,7 +848,7 @@ public sealed class DnsProfileBuilderTests
         DnsConfig dns = SingboxDnsEmitter.Emit(DnsProfileBuilder.Plan(BoxForgeProfile.Default.Resolve(platform)));
         RouteConfig route = SingboxRouteEmitter.Emit(RouteProfileBuilder.Plan(BoxForgeProfile.Default.Resolve(platform)));
 
-        Assert.That(BoxForgeProfile.Default.Resolve(platform).Settings.AddressFamily,
+        Assert.That(BoxForgeProfile.Default.Resolve(platform).Dns.AddressFamily,
             Is.EqualTo(AddressFamilyPolicy.Ipv4Only));
         Assert.That(dns.Strategy, Is.EqualTo(DnsStrategy.Ipv4Only));
         Assert.That(dns.Rules[0].QueryType, Is.EqualTo(new[] { "AAAA" }));

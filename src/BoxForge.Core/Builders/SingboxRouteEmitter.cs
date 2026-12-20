@@ -1,4 +1,5 @@
 using BoxForge.Configuration;
+using BoxForge.Helpers;
 using BoxForge.Models.Intermediate;
 using BoxForge.Models.Singbox;
 
@@ -55,25 +56,57 @@ internal static class SingboxRouteEmitter
             Inbound = [SingboxTags.TunInbound],
             Network = ["udp"],
             Action = RouteRuleAction.Sniff,
-            Sniffer = plan.BlockStun ? ["quic", "stun"] : ["quic"],
+            Sniffer = plan.Stun.BlockStun ? ["quic", "stun"] : ["quic"],
             Timeout = plan.SniffTimeout
         });
-        if (plan.BlockStun)
+        StunPolicyPlan stunPolicy = plan.Stun;
+        var stun = new RouteRule
+        {
+            Inbound = [SingboxTags.TunInbound],
+            Protocol = ["stun"],
+            Network = ["udp"]
+        };
+        bool hasAllow = stunPolicy.HasAllow
+            && (stunPolicy.Outbound != StunAllowOutbound.Proxy || stunPolicy.ProxyOutbound is not null);
+        if (hasAllow)
+        {
+            // Reject STUN only when neither the destination nor the process matches.
+            List<RouteRule> unmatched = [stun];
+            if (stunPolicy.HasTargets)
+                unmatched.Add(new RouteRule
+                {
+                    Domain = stunPolicy.Domain.IsEmpty ? null : [.. stunPolicy.Domain.Select(d => d.ToLowerInvariant())],
+                    DomainSuffix = stunPolicy.DomainSuffix.IsEmpty ? null : [.. stunPolicy.DomainSuffix.Select(d => d.ToLowerInvariant())],
+                    IpCidr = stunPolicy.IpCidr.IsEmpty ? null : [.. stunPolicy.IpCidr],
+                    Invert = true
+                });
+            if (!stunPolicy.ProcessName.IsEmpty)
+                unmatched.Add(new RouteRule { ProcessName = [.. stunPolicy.ProcessName], Invert = true });
             rules.Add(new RouteRule
             {
-                Inbound = [SingboxTags.TunInbound],
-                Protocol = ["stun"],
-                Network = ["udp"],
+                Type = RouteRuleType.Logical,
+                Mode = RouteLogicalMode.And,
+                Rules = unmatched,
                 Action = RouteRuleAction.Reject
             });
+        }
+        else if (stunPolicy.BlockStun)
+            rules.Add(stun with { Action = RouteRuleAction.Reject });
         rules.Add(new RouteRule { RuleSet = [RuleSetTags.Ads], Action = RouteRuleAction.Reject });
         if (!plan.Block.IsEmpty)
             rules.Add(new RouteRule
             {
                 Domain = plan.Block.Domain.IsEmpty ? null : [.. plan.Block.Domain.Select(domain => domain.ToLowerInvariant())],
                 DomainSuffix = plan.Block.DomainSuffix.IsEmpty ? null : [.. plan.Block.DomainSuffix.Select(domain => domain.ToLowerInvariant())],
-                DomainRegex = plan.Block.RegexPatterns(),
+                DomainRegex = DomainNameHelper.WildcardsToGoRegex(plan.Block.DomainWildcard),
                 Action = RouteRuleAction.Reject
+            });
+        if (hasAllow && stunPolicy.Outbound != StunAllowOutbound.Route)
+            rules.Add(stun with
+            {
+                Action = RouteRuleAction.Route,
+                Outbound = stunPolicy.Outbound == StunAllowOutbound.Direct
+                    ? SingboxTags.DirectOutbound : stunPolicy.ProxyOutbound
             });
         AddDirect(new RouteRule { IpIsPrivate = true });
         AddServices(priority: true);

@@ -6,40 +6,41 @@ namespace BoxForge.Builders.Components;
 
 internal static class DnsProfileBuilder
 {
-    internal static DnsPlan Plan(ResolvedProfile settingsProfile)
+    internal static DnsPlan Plan(ResolvedProfile profile)
     {
-        PlatformProfile settings = settingsProfile.Settings;
+        DnsProfile dns = profile.Dns;
+        DnsResolversProfile endpoints = dns.Resolvers;
         List<DnsHttpsResolverPlan> resolvers =
         [
-            CreateResolver(SingboxTags.DirectAliDns, settingsProfile.GetResolver("alidns")),
-            CreateResolver(SingboxTags.DirectAliDnsSecondary, settingsProfile.GetResolver("alidns-secondary")),
-            CreateResolver(SingboxTags.ProxyCloudflareDns, settingsProfile.GetResolver("cloudflare"), SingboxTags.MainProxyGroup),
-            CreateResolver(SingboxTags.ProxyGoogleDns, settingsProfile.GetResolver("google"), SingboxTags.MainProxyGroup)
+            CreateResolver(SingboxTags.DirectAliDns, endpoints.DomesticPrimary),
+            CreateResolver(SingboxTags.DirectAliDnsSecondary, endpoints.DomesticSecondary),
+            CreateResolver(SingboxTags.ProxyCloudflareDns, endpoints.ProxyPrimary, SingboxTags.MainProxyGroup),
+            CreateResolver(SingboxTags.ProxyGoogleDns, endpoints.ProxySecondary, SingboxTags.MainProxyGroup)
         ];
         var pools = ImmutableArray.CreateBuilder<DnsResolverPoolPlan>();
-        foreach (var service in settingsProfile.Services.OrderByDescending(service => service.PrecedesDomesticRoutes))
+        foreach (var service in profile.Services.OrderByDescending(service => service.PrecedesDomesticRoutes))
         {
             string primary = SingboxTags.ServiceDns(service.Id, "cloudflare");
             string secondary = SingboxTags.ServiceDns(service.Id, "google");
-            resolvers.Add(CreateResolver(primary, settingsProfile.GetResolver("cloudflare"), service.Name));
-            resolvers.Add(CreateResolver(secondary, settingsProfile.GetResolver("google"), service.Name));
+            resolvers.Add(CreateResolver(primary, endpoints.ProxyPrimary, service.Name));
+            resolvers.Add(CreateResolver(secondary, endpoints.ProxySecondary, service.Name));
             pools.Add(new DnsResolverPoolPlan(DnsPoolKind.Service, service.RuleSets, primary, secondary, service.Id));
         }
-        pools.Insert(settingsProfile.Services.Count(service => service.PrecedesDomesticRoutes),
+        pools.Insert(profile.Services.Count(service => service.PrecedesDomesticRoutes),
             new DnsResolverPoolPlan(DnsPoolKind.Domestic, [RuleSetTags.Cn],
                 SingboxTags.DirectAliDns, SingboxTags.DirectAliDnsSecondary));
         pools.Add(new DnsResolverPoolPlan(DnsPoolKind.Global, default,
             SingboxTags.ProxyCloudflareDns, SingboxTags.ProxyGoogleDns));
-        bool tailscaleEnabled = settingsProfile.Features.Tailscale.Enabled;
-        FakeIpProfile fakeIp = settingsProfile.Dns.FakeIp;
-        return new DnsPlan(settings.AddressFamily, settings.DnsSelectionMode,
-            resolvers, tailscaleEnabled,
+        FakeIpProfile fakeIp = dns.FakeIp;
+        return new DnsPlan(dns.AddressFamily, dns.SelectionMode,
+            resolvers, profile.Features.Tailscale.Enabled,
             SingboxTags.ProxyCloudflareDns,
-            settingsProfile.Dns.Timeout, settingsProfile.Dns.CacheCapacity,
-            settingsProfile.Route.Block)
+            dns.Timeout, dns.CacheCapacity,
+            DomainBlockPlan.FromProfile(profile.Route.Block))
         {
-            AddressMode = settings.DnsAddressMode,
-            FakeIp = settings.DnsAddressMode == DnsAddressMode.FakeIp
+            AddressMode = dns.AddressMode,
+            LocalDomainSuffixes = [.. dns.LocalDomainSuffixes.Select(suffix => suffix.ToLowerInvariant())],
+            FakeIp = dns.AddressMode == DnsAddressMode.FakeIp
                 ? new FakeIpPlan(fakeIp.Inet4Range, fakeIp.Inet6Range,
                     [.. fakeIp.RealIpDomains.Select(domain => domain.ToLowerInvariant())],
                     [.. fakeIp.RealIpDomainSuffixes.Select(domain => domain.ToLowerInvariant())])
@@ -49,6 +50,6 @@ internal static class DnsProfileBuilder
     }
 
     private static DnsHttpsResolverPlan CreateResolver(
-        string name, DnsResolverProfile resolver, string? detour = null) =>
+        string name, DnsResolverEndpoint resolver, string? detour = null) =>
         new(name, resolver.Server, resolver.ServerName, detour);
 }

@@ -11,11 +11,18 @@ import shlex
 ROOT = Path(__file__).resolve().parent.parent
 
 
+ARRAY_OPS = frozenset({"replace", "append", "remove", "patch", "set", "remove_by_key", "insert_before"})
+
+
+def is_array_op(value):
+    return isinstance(value, dict) and bool(value) and set(value) <= ARRAY_OPS
+
+
 def flatten(value, prefix=""):
     fields = {}
     for key, item in value.items():
         path = f"{prefix}.{key}" if prefix else key
-        if isinstance(item, dict) and item:
+        if isinstance(item, dict) and item and not is_array_op(item):
             fields.update(flatten(item, path))
         else:
             fields[path] = item
@@ -51,9 +58,10 @@ def fragments():
 
     api_path = ("features", "api", "enabled")
     api_default = defaults[".".join(api_path)]
+    api_port = defaults["features.api.listen_port"]
     api = (f"API 默认 `{'.'.join(api_path)} = {json.dumps(api_default)}`。将该键设为 `true`\n"
            f"（环境变量 `BOXFORGE_{'__'.join(api_path)}=true`）后，顶层增加一个仅监听\n"
-           "`127.0.0.1:9090` 的 `api` service，并启用工作目录下的 `dashboard`。")
+           f"`127.0.0.1` 的 `api` service（默认端口 `{api_port}`，可通过 `features.api.listen_port` 调整），并启用工作目录下的 `dashboard`。")
     baseline = (f"当前最低支持与资格验证核心为官方 sing-box `{core['version']}`，\n"
                 f"revision `{core['revision']}`。版本、revision 与归档摘要统一来自\n"
                 "[核心锁定数据](data/sing-box-core.json)；不代表验证了所有后续版本或定制构建。")

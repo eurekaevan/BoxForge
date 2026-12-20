@@ -14,9 +14,10 @@ internal sealed record DnsPlan(
     string FinalResolver,
     string Timeout,
     uint CacheCapacity,
-    DomainBlockProfile Block)
+    DomainBlockPlan Block)
 {
     internal DnsAddressMode AddressMode { get; init; } = DnsAddressMode.RealIp;
+    internal ImmutableArray<string> LocalDomainSuffixes { get; init; } = [];
     internal FakeIpPlan? FakeIp { get; init; }
     internal required ImmutableArray<DnsResolverPoolPlan> Pools { get; init; }
 
@@ -33,6 +34,14 @@ internal sealed record DnsPlan(
             diagnostics.Add(new("IR008", "plan.dns.address_family", "DNS 地址族无效。"));
         if (!Enum.IsDefined(SelectionMode))
             diagnostics.Add(new("IR008", "plan.dns.selection_mode", "DNS 选择模式无效。"));
+        if (LocalDomainSuffixes.IsDefault)
+            diagnostics.Add(new("IR008", "plan.dns.local_domain_suffixes", "本地 DNS 域名后缀数组必须初始化。"));
+        else
+            ValidateDomainList(LocalDomainSuffixes, "plan.dns.local_domain_suffixes", diagnostics);
+        if (Block is null)
+            diagnostics.Add(new("IR008", "plan.dns.block", "DNS 域名阻断计划不能为 null。"));
+        else
+            Block.CollectDiagnostics("plan.dns.block", diagnostics);
         ValidateFakeIp(diagnostics);
         var resolvers = new HashSet<string>(StringComparer.Ordinal);
         for (int index = 0; index < Resolvers.Count; index++)
@@ -133,20 +142,45 @@ internal sealed record DnsPlan(
         ValidateDomainList(fakeIp.RealIpDomainSuffixes, "plan.dns.fakeip.realip_domain_suffixes", diagnostics);
     }
 
-    private static void ValidateDomainList(ImmutableArray<string> domains, string path, List<ConfigDiagnostic> diagnostics)
+    internal static void ValidateDomainList(ImmutableArray<string> domains, string path,
+        List<ConfigDiagnostic> diagnostics, bool allowWildcard = false)
     {
+        if (domains.IsDefault)
+        {
+            diagnostics.Add(new("IR008", path, "域名列表必须初始化。"));
+            return;
+        }
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int index = 0; index < domains.Length; index++)
         {
             string value = domains[index];
-            if (string.IsNullOrEmpty(value) || value.Length > 253 || IPAddress.TryParse(value, out _)
-                || value.Split('.').Any(label => label.Length is < 1 or > 63
-                    || label[0] == '-' || label[^1] == '-'
-                    || label.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')))
-                diagnostics.Add(new("IR008", $"{path}[{index}]", "FakeIP 例外必须为 ASCII 域名。"));
+            if (!DomainNameHelper.IsValid(value, allowWildcard))
+                diagnostics.Add(new("IR008", $"{path}[{index}]", "必须为有效的 ASCII 域名。"));
             else if (!seen.Add(value))
-                diagnostics.Add(new("IR011", $"{path}[{index}]", "FakeIP 例外域名不能重复。"));
+                diagnostics.Add(new("IR011", $"{path}[{index}]", "域名列表不能包含重复项。"));
         }
+    }
+}
+
+internal sealed record DomainBlockPlan(
+    ImmutableArray<string> Domain,
+    ImmutableArray<string> DomainSuffix,
+    ImmutableArray<string> DomainWildcard)
+{
+    internal static readonly DomainBlockPlan Empty = new([], [], []);
+
+    internal bool IsEmpty => Domain.IsDefaultOrEmpty && DomainSuffix.IsDefaultOrEmpty && DomainWildcard.IsDefaultOrEmpty;
+
+    internal static DomainBlockPlan FromProfile(DomainBlockProfile profile) => new(
+        [.. profile.Domain.Select(domain => domain.ToLowerInvariant())],
+        [.. profile.DomainSuffix.Select(domain => domain.ToLowerInvariant())],
+        profile.DomainWildcard);
+
+    internal void CollectDiagnostics(string path, List<ConfigDiagnostic> diagnostics)
+    {
+        DnsPlan.ValidateDomainList(Domain, path + ".domain", diagnostics);
+        DnsPlan.ValidateDomainList(DomainSuffix, path + ".domain_suffix", diagnostics);
+        DnsPlan.ValidateDomainList(DomainWildcard, path + ".domain_wildcard", diagnostics, allowWildcard: true);
     }
 }
 

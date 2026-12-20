@@ -271,10 +271,10 @@ public sealed class SemanticCoverageTests
         }) with
         { Connection = new ConnectionSettings("9s", "2m", "12s") };
         var linux = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(
-            source, BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Settings));
+            source, BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Tuning));
         var android = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(
             source with { Connection = source.Connection with { TcpKeepAlive = null } },
-            BoxForgeProfile.Default.Resolve(TargetPlatform.Android).Settings));
+            BoxForgeProfile.Default.Resolve(TargetPlatform.Android).Tuning));
 
         Assert.Multiple(() =>
         {
@@ -387,7 +387,7 @@ public sealed class SemanticCoverageTests
     public void Hysteria2BandwidthUsesExactUnits(string value, int expected)
     {
         var source = ParseHysteria2(new Hashtable { ["up"] = value, ["down"] = value });
-        var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(source, BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Settings));
+        var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(source, BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Tuning));
         Assert.That(tuned.UpMbps, Is.EqualTo(expected));
         Assert.That(tuned.DownMbps, Is.EqualTo(expected));
         Assert.That(tuned.BbrProfile, Is.Null, "Bandwidth must not acquire BBR tuning");
@@ -414,7 +414,7 @@ public sealed class SemanticCoverageTests
     public void Hysteria2HopIntervalPreservesFixedAndRangeSemantics(string value, string min, string? max)
     {
         var source = ParseHysteria2(new Hashtable { ["ports"] = "4000-4001", ["hop-interval"] = value });
-        var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(source, BoxForgeProfile.Default.Resolve(TargetPlatform.Android).Settings));
+        var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(source, BoxForgeProfile.Default.Resolve(TargetPlatform.Android).Tuning));
         Assert.That(tuned.HopInterval, Is.EqualTo(min));
         Assert.That(tuned.HopIntervalMax, Is.EqualTo(max));
     }
@@ -422,7 +422,7 @@ public sealed class SemanticCoverageTests
     [Test]
     public void Hysteria2AbsentSourceRetainsNamedTuning()
     {
-        var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(ParseHysteria2(new Hashtable()), BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Settings));
+        var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(ParseHysteria2(new Hashtable()), BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Tuning));
         Assert.That(tuned.HopInterval, Is.EqualTo("30s"));
         Assert.That(tuned.HopIntervalMax, Is.EqualTo("60s"));
         Assert.That(tuned.BbrProfile, Is.EqualTo("standard"));
@@ -434,7 +434,7 @@ public sealed class SemanticCoverageTests
     public void Hysteria2ExplicitBbrWinsOverTuning(string profile)
     {
         var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(
-            ParseHysteria2(new Hashtable { ["bbr_profile"] = profile }), BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Settings));
+            ParseHysteria2(new Hashtable { ["bbr_profile"] = profile }), BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Tuning));
         Assert.That(tuned.BbrProfile, Is.EqualTo(profile));
     }
 

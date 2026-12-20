@@ -17,25 +17,135 @@ namespace BoxForge.Tests;
 [TestFixture]
 public sealed class ProfilePlannerTests
 {
+    [TestCase("Proxy")]
+    [TestCase("Direct")]
+    [TestCase("Route")]
+    public void StunAllowRejectsOnlyUnmatchedStunAndHonorsDomainBlocks(string outbound)
+    {
+        var patch = JsonNode.Parse("""
+            {"privacy":{"stun_allow":{
+              "domain":{"append":["Stun.Example.com"]},
+              "domain_suffix":{"append":["games.example.com"]},
+              "ip_cidr":{"append":["192.0.2.0/24","2001:db8::/32"]}
+            }}}
+            """)!.AsObject();
+        if (outbound != "Proxy") patch["privacy"]!["stun_allow"]!["outbound"] = outbound;
+        var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Windows, patch);
+        var plan = ConfigurationPlanner.Plan(CreateCatalog("US01", "US02"), settings);
+        var config = new SingboxConfigBuilder().Build(plan, null);
+        var rules = config.Route.Rules;
+        int sniff = rules.FindIndex(r => r.Sniffer?.Contains("stun") == true);
+        Assert.That(sniff, Is.GreaterThanOrEqualTo(0));
+        var reject = rules[sniff + 1];
+        Assert.That(reject.Action, Is.EqualTo(RouteRuleAction.Reject));
+        Assert.That(reject.Mode, Is.EqualTo(RouteLogicalMode.And));
+        Assert.That(reject.Rules, Has.Count.EqualTo(3));
+        var match = reject.Rules!;
+        Assert.That(match[0].Protocol, Is.EqualTo(new[] { "stun" }));
+        Assert.That(match[0].Network, Is.EqualTo(new[] { "udp" }));
+        Assert.That(match[0].Inbound, Is.EqualTo(new[] { SingboxTags.TunInbound }));
+        Assert.That(match[1].Invert, Is.True);
+        Assert.That(match[1].Domain, Is.EqualTo(new[] { "stun.example.com" }));
+        Assert.That(match[1].DomainSuffix, Is.EqualTo(new[] { "games.example.com" }));
+        Assert.That(match[1].IpCidr, Is.EqualTo(new[] { "192.0.2.0/24", "2001:db8::/32" }));
+        Assert.That(match[2].Invert, Is.True);
+        Assert.That(match[2].ProcessName, Is.EqualTo(new[] { "Warframe.x64.exe" }));
+        int forced = rules.FindIndex(r => r.Protocol?.Contains("stun") == true);
+        if (outbound == "Route")
+        {
+            Assert.That(forced, Is.EqualTo(-1));
+            return;
+        }
+        Assert.That(forced, Is.GreaterThan(rules.FindIndex(r => r.RuleSet?.Contains(RuleSetTags.Ads) == true)));
+        Assert.That(forced, Is.GreaterThan(rules.FindIndex(r => r.DomainRegex != null)));
+        Assert.That(forced, Is.LessThan(rules.FindIndex(r => r.IpIsPrivate == true)));
+        Assert.That(rules[forced].Action, Is.EqualTo(RouteRuleAction.Route));
+        Assert.That(rules[forced].Outbound, Is.EqualTo(outbound == "Direct"
+            ? SingboxTags.DirectOutbound : "🎮 GAMES"));
+    }
+
+    [TestCase("""{"privacy":{"stun_allow":{"process_name":{"replace":["OtherGame.exe"]}}}}""", "🎮 GAMES")]
+    [TestCase("""{"privacy":{"stun_allow":{"proxy_group":"google"}}}""", "🔎 Google")]
+    [TestCase("""{"route":{"services":{"patch":[{"id":"games","name":"My Games"}]}}}""", "My Games")]
+    [TestCase("""{"route":{"services":{"remove_by_key":[{"id":"games"}]}},"privacy":{"stun_allow":{"proxy_group":null}}}""", "US01")]
+    [TestCase("""{"privacy":{"stun_allow":{"proxy_group":null}}}""", "US01")]
+    public void StunProxySelectsServiceWithoutChangingRuleSetDownloads(string patch, string expected)
+    {
+        var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Windows, JsonNode.Parse(patch)!.AsObject());
+        var plan = ConfigurationPlanner.Plan(CreateCatalog("US01"), settings);
+        var config = new SingboxConfigBuilder().Build(plan, null);
+        Assert.That(config.Route.Rules.Single(r => r.Protocol?.Contains("stun") == true).Outbound, Is.EqualTo(expected));
+        Assert.That(config.HttpClients.Single().Detour, Is.EqualTo("US01"));
+    }
+
     [Test]
-    public void TestIntervalUsesEffectivePlatformValuesOnlyWhenAutoExists()
+    public void StunProxyUsesSourceMajorRootAndPlatformOverrides()
+    {
+        var profile = BoxForgeProfile.Default.ApplyOverrides(JsonNode.Parse("""
+            {"privacy":{"stun_allow":{"proxy_group":"google","process_name":{"append":["client"]}}},
+             "platforms":{"Linux":{"privacy":{"stun_allow":{"proxy_group":"spotify"}}}}}
+            """)!.AsObject());
+        Assert.That(profile.Resolve(TargetPlatform.Windows).Privacy.StunAllow.ProxyGroup, Is.EqualTo("google"));
+        Assert.That(profile.Resolve(TargetPlatform.Linux).Privacy.StunAllow.ProxyGroup, Is.EqualTo("spotify"));
+        Assert.That(profile.Resolve(TargetPlatform.Android).Privacy.StunAllow.ProxyGroup, Is.EqualTo("google"));
+        var request = JsonNode.Parse("""{"privacy":{"stun_allow":{"proxy_group":null}}}""")!.AsObject();
+        Assert.That(profile.Resolve(TargetPlatform.Windows, request).Privacy.StunAllow.ProxyGroup, Is.Null);
+        Assert.That(profile.Resolve(TargetPlatform.Linux, request).Privacy.StunAllow.ProxyGroup, Is.Null);
+    }
+
+    [Test]
+    public void StunProxyWithoutNodesRejectsInsteadOfGoingDirect()
+    {
+        var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Windows);
+        var route = SingboxRouteEmitter.Emit(ConfigurationPlanner.Plan(CreateCatalog(), settings).Route);
+        Assert.That(route.Rules.Single(r => r.Protocol?.Contains("stun") == true).Action,
+            Is.EqualTo(RouteRuleAction.Reject));
+    }
+
+    [TestCase("""{"outbound":"Unknown"}""")]
+    [TestCase("""{"proxy_group":"missing"}""")]
+    [TestCase("""{"domain":{"append":["*.example.com"]}}""")]
+    [TestCase("""{"domain_suffix":{"append":[".example.com"]}}""")]
+    [TestCase("""{"ip_cidr":{"append":["192.0.2.1/24"]}}""")]
+    [TestCase("""{"ip_cidr":{"append":["192.0.2.0/24","192.0.2.0/24"]}}""")]
+    [TestCase("""{"process_name":{"append":["game/*.exe"]}}""")]
+    [TestCase("""{"process_name":{"append":["Warframe.x64.exe"]}}""")]
+    public void InvalidStunAllowIsRejected(string allow)
+    {
+        var patch = new JsonObject { ["privacy"] = new JsonObject { ["stun_allow"] = JsonNode.Parse(allow) } };
+        Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.Resolve(TargetPlatform.Windows, patch));
+    }
+
+    [Test]
+    public void RemovingGamesServiceRequiresClearingWindowsStunProxyGroup()
+    {
+        var patch = JsonNode.Parse("""{"route":{"services":{"remove_by_key":[{"id":"games"}]}}}""")!.AsObject();
+        var error = Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.Resolve(TargetPlatform.Windows, patch))!;
+        Assert.That(error.Diagnostics.Single().Path, Is.EqualTo("profile.effective.Windows.privacy.stun_allow.proxy_group"));
+    }
+
+    [Test]
+    public void TestIntervalCannotExceedIdleTimeoutDuringProfileValidation()
     {
         var patch = JsonNode.Parse("""{"tuning":{"url_test_idle_timeout":"2m"}}""")!.AsObject();
-        var android = BoxForgeProfile.Default.Resolve(TargetPlatform.Android, patch);
+        var error = Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.Resolve(TargetPlatform.Android, patch))!;
+        Assert.That(error.Diagnostics.Single().Path, Is.EqualTo("profile.effective.Android.tuning.url_test_interval"));
+        Assert.That(error.Message, Does.Contain("url_test_interval"));
         var pair = CreateCatalog("US01", "US02");
-        var error = Assert.Throws<ConfigValidationException>(() => ConfigurationPlanner.Plan(pair, android).Validate());
-        Assert.That(error!.Message, Does.Contain("url_test_interval"));
-        ConfigurationPlanner.Plan(CreateCatalog("US01"), android).Validate();
         ConfigurationPlanner.Plan(pair, BoxForgeProfile.Default.Resolve(TargetPlatform.Linux, patch)).Validate();
         patch["tuning"]!["url_test_idle_timeout"] = "180s";
         ConfigurationPlanner.Plan(pair, BoxForgeProfile.Default.Resolve(TargetPlatform.Android, patch)).Validate();
+        var plan = ConfigurationPlanner.Plan(pair, BoxForgeProfile.Default.Resolve(TargetPlatform.Android));
+        var brokenPlan = plan with { Groups = plan.Groups with { Probes = [plan.Groups.Probes[0] with { IdleTimeout = "2m" }] } };
+        var irError = Assert.Throws<ConfigValidationException>(() => brokenPlan.Validate())!;
+        Assert.That(irError.Diagnostics.Select(d => d.Path), Does.Contain("plan.groups.probes[0].interval"));
     }
 
     [Test]
     public void ControlResolverCanSwitchWithoutReorderingDomesticDnsOrAddingListeners()
     {
         var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Linux, JsonNode.Parse("""
-            {"features":{"api":{"enabled":true}},"dns":{"address_family":"DualStack","control_resolver":"alidns-secondary"},"privacy":{"block_stun":false}}
+            {"features":{"api":{"enabled":true}},"dns":{"address_family":"DualStack","control_resolver":"DomesticSecondary"},"privacy":{"block_stun":false,"stun_allow":{"domain":{"append":["stun.example.org"]}}}}
             """)!.AsObject());
         var catalog = CreateCatalog("US01");
         var ipv4 = catalog.Nodes.Single() with { AddressFamily = AddressFamilyPolicy.Ipv4Only };
@@ -70,7 +180,7 @@ public sealed class ProfilePlannerTests
     public void EmptySniffExclusionsKeepAnUnrestrictedTcpSniffCondition()
     {
         using var source = new MemoryStream(Encoding.UTF8.GetBytes("""
-            {"route":{"sniff_excluded_ports":{"replace":[]}}}
+            {"route":{"sniff":{"excluded_ports":{"replace":[]}}}}
             """));
         var profile = BoxForgeProfile.Load(source);
         var route = SingboxRouteEmitter.Emit(RouteProfileBuilder.Plan(profile.Resolve(TargetPlatform.Linux)));
@@ -90,22 +200,35 @@ public sealed class ProfilePlannerTests
     {
         using var source = new MemoryStream(Encoding.UTF8.GetBytes("""
             {
-             "route":{"main_default_region":"jp","sniff_timeout":"450ms","sniff_excluded_ports":{"replace":[25,465]}},
+             "log":{"level":"Debug"},
+             "features":{"tailscale":{"accept_routes":false,"on_demand":false},"api":{"enabled":true,"listen_port":9191}},
+             "route":{"main_default_region":"jp","sniff":{"timeout":"450ms","excluded_ports":{"replace":[25,465]}}},
              "tuning":{"url_test_url":"https://probe.example.com/check","url_test_tolerance":80,"url_test_idle_timeout":"45m","url_test_interval":"2m"},
-             "dns":{"timeout":"7s","cache_capacity":8192},
-             "platforms":{"Linux":{"tuning":{"connect_timeout":"9s","url_test_interval":"7m"},"route":{"tun_addresses":{"replace":["172.20.0.1/30","fd01::1/126"]}}}}}
+             "dns":{"timeout":"7s","cache_capacity":8192,"local_domain_suffixes":{"append":["corp.example"]}},
+             "platforms":{"Linux":{"tuning":{"connect_timeout":"9s","url_test_interval":"7m"},"route":{"tun":{"addresses":{"replace":["172.20.0.1/30","fd01::1/126"]}}}}}}
             """));
         var profile = BoxForgeProfile.Load(source);
         var nodes = CreateCatalog("美国 01", "美国 02", "日本 01", "日本 02");
         var parsedNodes = NodeCatalogBuilder
             .Build(new ClashParser().Parse(ProfileConfigurationTests.Yaml("parsed"))!);
-        var settings = profile.Resolve(TargetPlatform.Linux).Settings;
-        var groups = ProfilePlanner.PlanGroups(nodes, profile.Resolve(TargetPlatform.Linux));
-        var dns = SingboxDnsEmitter.Emit(DnsProfileBuilder.Plan(profile.Resolve(TargetPlatform.Linux)));
-        var route = SingboxRouteEmitter.Emit(RouteProfileBuilder.Plan(profile.Resolve(TargetPlatform.Linux)));
+        var linux = profile.Resolve(TargetPlatform.Linux);
+        var groups = ProfilePlanner.PlanGroups(nodes, linux);
+        var dns = SingboxDnsEmitter.Emit(DnsProfileBuilder.Plan(linux));
+        var route = SingboxRouteEmitter.Emit(RouteProfileBuilder.Plan(linux));
+        var fullConfig = new SingboxConfigBuilder().Build(ConfigurationPlanner.Plan(nodes, linux), new string('a', 64));
         var tcpSniff = route.Rules.Single(rule => rule.Action == RouteRuleAction.Sniff && rule.Rules is not null);
+        var tun = linux.Route.Tun;
+        var api = fullConfig.Services!.OfType<ApiService>().Single();
+        var tailscale = fullConfig.Endpoints!.OfType<TailscaleEndpoint>().Single();
         Assert.Multiple(() =>
         {
+            Assert.That(fullConfig.Log!.Level, Is.EqualTo("debug"));
+            Assert.That(tailscale.AcceptRoutes, Is.False);
+            Assert.That(tailscale.OnDemand, Is.False);
+            Assert.That(api.Listen, Is.EqualTo("127.0.0.1"));
+            Assert.That(api.ListenPort, Is.EqualTo(9191));
+            Assert.That(api.AccessControlAllowOrigin, Is.EqualTo(new[] { "http://127.0.0.1:9191", "http://localhost:9191" }));
+            Assert.DoesNotThrow(() => new BoxForge.Services.SingboxConfigValidator().Validate(fullConfig, linux.Dns.AddressFamily));
             Assert.That(groups.Main.Preferred, Is.EqualTo(RegionName("jp")));
             Assert.That(groups.Probes.Select(probe => probe.TestUrl), Is.All.EqualTo("https://probe.example.com/check"));
             Assert.That(groups.Probes.Select(probe => probe.Tolerance), Is.All.EqualTo(80));
@@ -113,13 +236,14 @@ public sealed class ProfilePlannerTests
             Assert.That(groups.Probes.Select(probe => probe.Interval), Is.All.EqualTo("7m"));
             Assert.That(dns.Timeout, Is.EqualTo("7s"));
             Assert.That(dns.CacheCapacity, Is.EqualTo(8192));
+            Assert.That(dns.Rules.Single(rule => rule.Server == SingboxTags.LocalDns).DomainSuffix, Does.Contain("corp.example"));
             Assert.That(route.Rules.Where(rule => rule.Action == RouteRuleAction.Sniff).Select(rule => rule.Timeout),
                 Is.All.EqualTo("450ms"));
             Assert.That(tcpSniff.Rules!.Single(rule => rule.Invert == true).Port, Is.EqualTo(new[] { 25, 465 }));
-            Assert.That(InboundBuilder.Emit(new TunPlan(settings.TunAddresses, settings.AutoRedirect, settings.MultiQueue, settings.StrictRoute)).Single().Address,
+            Assert.That(InboundBuilder.Emit(new TunPlan(tun.Addresses, tun.AutoRedirect, tun.MultiQueue, tun.StrictRoute)).Single().Address,
                 Is.EqualTo(new[] { "172.20.0.1/30", "fd01::1/126" }));
-            Assert.That(nodes.Nodes.Select(node => SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, settings)).ConnectTimeout), Is.All.EqualTo("9s"));
-            Assert.That(SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(parsedNodes.Nodes.Single(), settings)).ConnectTimeout, Is.EqualTo("9s"));
+            Assert.That(nodes.Nodes.Select(node => SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, linux.Tuning)).ConnectTimeout), Is.All.EqualTo("9s"));
+            Assert.That(SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(parsedNodes.Nodes.Single(), linux.Tuning)).ConnectTimeout, Is.EqualTo("9s"));
         });
     }
 
@@ -128,7 +252,7 @@ public sealed class ProfilePlannerTests
     {
         string[] names = ["美国 01", "美国 02", "香港 01"];
         var nodes = new NodeCatalog([], names);
-        var platform = BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Settings;
+        var tuning = BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Tuning;
         var plan = ProfilePlanner.PlanGroups(nodes, BoxForgeProfile.Default.Resolve(TargetPlatform.Linux));
         var first = SingboxGroupEmitter.Emit(plan);
         first.MainOutbound.Outbounds.Clear();
@@ -143,7 +267,7 @@ public sealed class ProfilePlannerTests
             Assert.That(second.MainOutbound.Outbounds, Does.Contain("美国 01"));
             Assert.That(second.RegionOutbounds.Single().Outbounds, Has.Count.EqualTo(3));
             Assert.That(second.RegionAutoOutbounds.Single().Outbounds, Is.EqualTo(new[] { "美国 01", "美国 02" }));
-            Assert.That(second.RegionAutoOutbounds.Single().Interval, Is.EqualTo(platform.UrlTestInterval));
+            Assert.That(second.RegionAutoOutbounds.Single().Interval, Is.EqualTo(tuning.UrlTestInterval));
             Assert.That(second.ServiceOutbounds[0].Outbounds, Is.Not.Empty);
             Assert.That(plan.Probes.Single().Candidates, Is.EqualTo(new[] { "美国 01", "美国 02" }));
         });
@@ -232,7 +356,7 @@ public sealed class ProfilePlannerTests
             "service" => root["route"]!["services"]![0]!,
             "platform" => root["platforms"]!["Android"]!,
             "rule_set" => root["route"]!["rule_sets"]![0]!,
-            "resolver" => root["dns"]!["resolvers"]![0]!,
+            "resolver" => root["dns"]!["resolvers"]!["domestic_primary"]!,
             _ => root
         };
         target["typo"] = true;
@@ -241,7 +365,7 @@ public sealed class ProfilePlannerTests
         {
             var exception = Assert.Throws<ProfileValidationException>(() => new BoxForgeProfile(BuiltInProfile.Load(source)))!;
             Assert.That(exception.Diagnostics.Select(item => (item.Code, item.Path)),
-                Is.EqualTo(new[] { ("PF001", "profile.platform_layers[0].Android[unknown]") }));
+                Is.EqualTo(new[] { ("PF001", "profile.platforms.Android[unknown]") }));
         }
         else
             Assert.Throws<JsonException>(() => BuiltInProfile.Load(source));
@@ -294,9 +418,6 @@ public sealed class ProfilePlannerTests
         for (int index = ruleSets.Count - 1; index >= 0; index--)
             if (ruleSets[index]!["tags"]!.AsArray().Count == 0) ruleSets.RemoveAt(index);
         ruleSets.Add(JsonNode.Parse("""{"tags":["ai"],"url":"https://rules.example.net/ai.srs","update_interval":"12h"}"""));
-        var resolvers = defaults["dns"]!["resolvers"]!.DeepClone().AsArray();
-        resolvers[0]!["server"] = "203.0.113.53";
-        resolvers[0]!["server_name"] = "dns.example.net";
         return new JsonObject
         {
             ["route"] = new JsonObject
@@ -305,7 +426,17 @@ public sealed class ProfilePlannerTests
                 ["services"] = new JsonObject { ["replace"] = services },
                 ["rule_sets"] = new JsonObject { ["replace"] = ruleSets }
             },
-            ["dns"] = new JsonObject { ["resolvers"] = new JsonObject { ["replace"] = resolvers } }
+            ["dns"] = new JsonObject
+            {
+                ["resolvers"] = new JsonObject
+                {
+                    ["domestic_primary"] = new JsonObject
+                    {
+                        ["server"] = "203.0.113.53",
+                        ["server_name"] = "dns.example.net"
+                    }
+                }
+            }
         }.ToJsonString();
     }
 

@@ -17,20 +17,32 @@ Core 的 profile 错误使用 `ProfileValidationException`（直接继承 `Excep
 
 | 配置路径 | 根默认值 | 平台覆盖 |
 | --- | --- | --- |
+| `log.level` | `"Warn"` | — |
 | `features.tailscale.enabled` | `true` | — |
 | `features.tailscale.taildrop_directory` | `"$HOME/Downloads/Taildrop"` | Android: `"Taildrop"`；Windows: `"$USERPROFILE\\Downloads\\Taildrop"` |
+| `features.tailscale.accept_routes` | `true` | — |
+| `features.tailscale.on_demand` | `true` | — |
 | `features.api.enabled` | `false` | — |
+| `features.api.listen_port` | `9090` | — |
 | `dns.address_family` | `"Ipv4Only"` | — |
 | `dns.address_mode` | `"RealIp"` | — |
+| `dns.local_domain_suffixes` | `["home.arpa","internal","lan","local","localdomain","localhost"]` | — |
 | `dns.fakeip.inet4_range` | `"198.18.0.0/15"` | — |
 | `dns.fakeip.inet6_range` | `"2001:2::/48"` | — |
 | `dns.fakeip.realip_domains` | `[]` | — |
-| `dns.fakeip.realip_domain_suffixes` | `["home.arpa","internal","lan","local","localdomain","localhost"]` | — |
+| `dns.fakeip.realip_domain_suffixes` | `[]` | — |
 | `dns.selection_mode` | `"ParallelFastest"` | Android: `"SequentialFallback"` |
 | `dns.timeout` | `"3s"` | — |
 | `dns.cache_capacity` | `4096` | — |
-| `dns.control_resolver` | `"alidns"` | — |
-| `dns.resolvers` | 4 项（见内置 profile） | — |
+| `dns.control_resolver` | `"DomesticPrimary"` | — |
+| `dns.resolvers.domestic_primary.server` | `"223.5.5.5"` | — |
+| `dns.resolvers.domestic_primary.server_name` | `"dns.alidns.com"` | — |
+| `dns.resolvers.domestic_secondary.server` | `"223.6.6.6"` | — |
+| `dns.resolvers.domestic_secondary.server_name` | `"dns.alidns.com"` | — |
+| `dns.resolvers.proxy_primary.server` | `"1.1.1.1"` | — |
+| `dns.resolvers.proxy_primary.server_name` | `"cloudflare-dns.com"` | — |
+| `dns.resolvers.proxy_secondary.server` | `"8.8.8.8"` | — |
+| `dns.resolvers.proxy_secondary.server_name` | `"dns.google"` | — |
 | `route.block.domain` | `[]` | — |
 | `route.block.domain_suffix` | `["mcdn.bilivideo.cn","mcdn.bilivideo.com","szbdyd.com","mountaintoys.cn"]` | — |
 | `route.block.domain_wildcard` | `["*pcdn*.biliapi.net"]` | — |
@@ -38,12 +50,12 @@ Core 的 profile 错误使用 `ProfileValidationException`（直接继承 `Excep
 | `route.services` | 5 项（见内置 profile） | — |
 | `route.rule_sets` | 6 项（见内置 profile） | — |
 | `route.main_default_region` | `"us"` | — |
-| `route.sniff_timeout` | `"300ms"` | — |
-| `route.sniff_excluded_ports` | `[21,22,2525,3306,5900]` | — |
-| `route.tun_addresses` | `["172.19.0.1/30","fd32:f937:4cd0:1::1/126"]` | — |
-| `route.strict_route` | `true` | Android: `null` |
-| `route.auto_redirect` | `null` | Linux: `true` |
-| `route.multi_queue` | `null` | Linux: `true` |
+| `route.sniff.timeout` | `"300ms"` | — |
+| `route.sniff.excluded_ports` | `[21,22,2525,3306,5900]` | — |
+| `route.tun.addresses` | `["172.19.0.1/30","fd32:f937:4cd0:1::1/126"]` | — |
+| `route.tun.strict_route` | `true` | Android: `null` |
+| `route.tun.auto_redirect` | `null` | Linux: `true` |
+| `route.tun.multi_queue` | `null` | Linux: `true` |
 | `tuning.connect_timeout` | `"5s"` | — |
 | `tuning.tcp_keep_alive` | `"1m"` | Android: `null` |
 | `tuning.tcp_keep_alive_interval` | `"30s"` | Android: `null` |
@@ -52,9 +64,15 @@ Core 的 profile 错误使用 `ProfileValidationException`（直接继承 `Excep
 | `tuning.url_test_tolerance` | `50` | — |
 | `tuning.url_test_idle_timeout` | `"30m"` | — |
 | `privacy.block_stun` | `true` | — |
+| `privacy.stun_allow.outbound` | `"Proxy"` | — |
+| `privacy.stun_allow.proxy_group` | `null` | Windows: `"games"` |
+| `privacy.stun_allow.domain` | `[]` | — |
+| `privacy.stun_allow.domain_suffix` | `[]` | — |
+| `privacy.stun_allow.ip_cidr` | `[]` | — |
+| `privacy.stun_allow.process_name` | `[]` | Windows: `{"append":["Warframe.x64.exe"]}` |
 <!-- END GENERATED:profile-defaults -->
 
-sing-box API 启用后生成仅监听 `127.0.0.1:9090` 的 service 和 Dashboard。
+sing-box API 启用后生成仅监听 `127.0.0.1` 的 service（默认端口 `9090`，可通过 `features.api.listen_port` 调整）和 Dashboard。
 Dashboard 使用独立直连 HTTP client；
 远程规则集复用主组按 `route.main_default_region`（默认 `us`）规划的初始目标，
 绑定对应地区的默认 AUTO 或单个节点；无该地区节点时复用主组回退顺序。
@@ -74,26 +92,28 @@ CLI 在宿主边界加载并校验独立的 `BOXFORGE_` 环境配置快照，直
 专用旧开关 `Tailscale`、`TailscaleEnabled`、`TailscaleAndroidEnabled`、`SingboxApi` 仍拒绝。
 这不放宽 profile 文件或请求的严格结构校验；`BOXFORGE_regions` 等未知环境路径仍拒绝。
 
-文件与请求均使用 JSON 对象。根对象接受 `features`、`dns`、
-`route`、`tuning`、`privacy`、`platforms`。前五个分区保存跨平台值；
+文件与请求均使用 JSON 对象。根对象接受 `log`、`features`、`dns`、
+`route`、`tuning`、`privacy`、`platforms`。前六个分区保存跨平台值；
 `platforms.Android`、`platforms.Linux`、`platforms.Windows` 是同结构的稀疏覆盖层，
-可包含五个分区，但不得嵌套 `platforms`。根与平台层均无 `version` 字段；
+可包含六个分区，但不得嵌套 `platforms`。根与平台层均无 `version` 字段；
 提供该字段会按普通未知键拒绝。
 
-对每个目标平台，依次应用：内置根值 → 用户文件根值 → 统一环境根值 →
-内置、用户文件、环境各自的该平台层 → 请求根值 → 请求自身的该平台层。
-平台层按来源顺序应用；请求仅影响当前转换，不改变宿主或并发请求。
+合并采用按来源分层（Source-major）：依次应用
+内置（根 → 平台）→ 用户文件（根 → 平台）→ 统一环境（根 → 平台）→ 请求（根 → 平台）。
+后面的来源总覆盖前面的来源；同一来源内，平台层覆盖根值。请求仅影响当前转换，不改变宿主或并发请求。
 省略字段继承前值。未知键、重复 JSON 键、无效类型或悬空引用均拒绝。
-只有既有可空字段接受 `null`：`route.strict_route`、`route.auto_redirect`、
-`route.multi_queue`、`tuning.tcp_keep_alive`、`tuning.tcp_keep_alive_interval`。
+只有既有可空字段接受 `null`：`route.tun.strict_route`、`route.tun.auto_redirect`、
+`route.tun.multi_queue`、`tuning.tcp_keep_alive`、`tuning.tcp_keep_alive_interval`、
+`privacy.stun_allow.proxy_group`。
 
 ```json
 {
+  "log": { "level": "Info" },
   "features": { "tailscale": { "enabled": false } },
-  "route": { "sniff_timeout": "500ms", "sniff_excluded_ports": { "replace": [22, 3306] } },
+  "route": { "sniff": { "timeout": "500ms", "excluded_ports": { "replace": [22, 3306] } } },
   "platforms": {
     "Android": { "features": { "tailscale": { "enabled": true } } },
-    "Linux": { "route": { "tun_addresses": { "replace": ["172.20.0.1/30", "fd01::1/126"] } } }
+    "Linux": { "route": { "tun": { "addresses": { "replace": ["172.20.0.1/30", "fd01::1/126"] } } } }
   }
 }
 ```
@@ -121,27 +141,66 @@ FakeIP DNS 规则或 `store_fakeip`；`FakeIp` 仅让非国内解析池的 A/AAA
 IPv6 不使用普通私网 ULA `fc00::/7`，合成地址限定在上述基准测试保留范围。
 FakeIP 规则只匹配 A/AAAA；HTTPS/SVCB（Type 65）等非地址查询继续进入真实 DoH，
 以保留 ALPN、ECH 等记录。若客户端优先使用 HTTPS 记录中的 `ipv4hint`，可能直接使用真实 IP 连接。
-`realip_domains`、`realip_domain_suffixes` 是禁止生成 FakeIP 的例外域名，按小写下发；
-除下述固定本地命名空间外，它们只排除对应解析池的 FakeIP 规则，仍使用该池原有的真实 DNS 主备解析，不会强制切换到 AliDNS。
-`realip_domain_suffixes` 默认排除 `home.arpa`、`internal`、`lan`、`local`、`localdomain`、
-`localhost`。这些固定本地命名空间在 `RealIp` 和 `FakeIp` 下均优先交给系统本地 DNS，
-不进入公网 DoH；这与可清空的 FakeIP 例外列表独立。能否解析局域网名称取决于系统及其
-上游，`type: local` 不等于提供 mDNS 服务。其他自定义 RealIP 例外仍使用所属池的真实主备解析。
+`log.level` 接受 `Trace`、`Debug`、`Info`、`Warn`（默认）、`Error`、`Fatal`、`Panic`（反序列化不区分大小写，输出为 sing-box 小写日志级别）。
+`features.api.listen_port` 默认 `9090`（范围 `1–65535`），监听地址固定为 `127.0.0.1`，允许的浏览器 origin 自动派生为同端口的 `127.0.0.1` 与 `localhost`。
+`features.tailscale.accept_routes` 和 `features.tailscale.on_demand` 均默认 `true`。
+
+`dns.local_domain_suffixes` 默认为 `home.arpa`、`internal`、`lan`、`local`、`localdomain`、`localhost`。
+命中的后缀在 `RealIp` 和 `FakeIp` 下均优先交给 `dns-local` 系统本地 DNS，不进入公网 DoH 或 FakeIP；
+可通过常规数组操作增减或清空（清空时省略 `dns-local` server 及规则）。能否解析局域网名称取决于系统及其上游，`type: local` 不等于提供 mDNS 服务。
+`dns.fakeip.realip_domains`、`dns.fakeip.realip_domain_suffixes` 默认均为空，是禁止生成 FakeIP 的例外域名（按小写下发），
+只排除对应解析池的 FakeIP 规则，仍使用该池原有的真实 DNS 主备解析，不会强制切换到直连解析器。
 DNS 模式接受 `SequentialFallback` 或 `ParallelFastest`。超时和间隔必须是正 Go duration；DNS 缓存容量为正，URL test
 容差为 1–65535ms，默认 50ms；不接受 `0`，因为锁定核心会将它解释为默认 50ms，无法实现零容差。
 探测 URL 只接受不带用户信息和片段的 HTTP(S) URL。
-同一地区有两个及以上节点时会生成 AUTO，平台生效的 `tuning.url_test_interval` 必须小于或等于
-`tuning.url_test_idle_timeout`。例如 Android 默认周期为 3 分钟，空闲超时不能仅设为 2 分钟。
+平台生效的 `tuning.url_test_interval` 必须小于或等于 `tuning.url_test_idle_timeout`，并在 profile 校验阶段直接检查。
+例如 Android 默认周期为 3 分钟，空闲超时不能仅设为 2 分钟。
 顺序 DNS 首选预算取 `dns.timeout` 和 `2s` 中较短者，备用仍使用 `dns.timeout`。
-TUN 地址须包含规范格式的 IPv4 和 IPv6 CIDR，前缀长度不得包含前导零（如 `/030`）；`multi_queue: true` 仅支持 Linux。
-`route.auto_redirect: true` 仅控制 TUN 的内核重定向实现，支持 Linux 和 root Android，Windows 在 profile 校验时拒绝。
+TUN 地址（`route.tun.addresses`）须包含规范格式的 IPv4 和 IPv6 CIDR，前缀长度不得包含前导零（如 `/030`）；`route.tun.multi_queue: true` 仅支持 Linux。
+`route.tun.auto_redirect: true` 仅控制 TUN 的内核重定向实现，支持 Linux 和 root Android，Windows 在 profile 校验时拒绝。
 Android 需要 root 服务或 root shell，普通 VPN 客户端不支持该模式。
 Windows、Android 的默认 `auto_redirect` 为 `null`。
-`route.sniff_excluded_ports` 仅排除 TCP 目标端口，不影响 UDP 的 QUIC/STUN 嗅探；
-端口为不重复的 1～65535 整数。`route.sniff_timeout` 是嗅探超时设置，不代表每条连接固定增加该时长。
+`route.sniff.excluded_ports` 仅排除 TCP 目标端口，不影响 UDP 的 QUIC/STUN 嗅探；
+端口为不重复的 1～65535 整数。`route.sniff.timeout` 是嗅探超时设置，不代表每条连接固定增加该时长。
 `privacy.block_stun` 默认为 `true`。视频会议或游戏需要 STUN 时，可设为 `false`，
 移除 STUN 嗅探和专用拒绝规则，保留 QUIC 嗅探及普通 UDP 分流。允许 STUN 可能使应用获知出口地址。
 国内公网 IP（`cnip`）也在嗅探、STUN/广告拒绝和相应服务优先级之后匹配直连。
+
+### STUN 白名单
+
+保留 `privacy.block_stun: true` 时，可用 `privacy.stun_allow` 为识别出的 UDP STUN 设置例外。
+Windows 默认允许星际战甲的 [Warframe.x64.exe](https://support.warframe.com/hc/en-us/articles/201541334-Basic-Network-Troubleshooting-Guide)
+通过 `🎮 GAMES` 策略组发送 STUN。Linux 和 Android 默认白名单为空。关闭阻断时白名单不参与路由。
+
+如需移除星际战甲例外，可在 `platforms.Windows.privacy.stun_allow` 中设置
+`"process_name": { "remove": ["Warframe.x64.exe"] }`。
+
+以下条件**任意一项**命中即放行，所有条目共享一个出口。数组按下文的覆盖操作填写。
+
+- `process_name` 按本机进程文件名匹配，适用于 Windows 和 Linux。无法识别进程时该条件不命中。
+  同名进程也会命中，游戏的非 STUN 流量仍按原规则分流。
+- `domain` 和 `domain_suffix` 匹配目标域名和域名后缀，依赖路由时已有的域名信息。
+- `ip_cidr` 匹配目标 IPv4/IPv6 网络地址，单个 IP 使用 /32 或 /128。
+
+| `outbound` | 通过广告和自定义域名阻断后的行为 |
+| --- | --- |
+| `Proxy`（默认） | 按 `proxy_group` 选择出口。无代理节点时拒绝。节点需支持 UDP |
+| `Direct` | 走 DIRECT，可能暴露真实公网出口地址 |
+| `Route` | 继续私网、服务和国内等常规分流，可能直连 |
+
+`privacy.stun_allow.proxy_group` 仅在 `outbound` 为 `Proxy` 时决定出口，所有白名单条目共用此设置：
+
+- 指定 `route.services` 的服务 ID（Windows 内置默认为 `"games"`），会跟随该策略组当前的选择。修改组名不影响引用，未知 ID 或移除被引用的服务会拒绝。
+  **组内直接或间接选中 DIRECT 时，STUN 也会直连。**
+- `null`（根默认值，Linux 和 Android 继承）使用规则集下载的初始 AUTO 或节点，不跟随策略组手动切换。
+- 在按来源分层模型下，在用户文件或环境变量根层显式设置 `proxy_group` 会覆盖 Windows 内置默认值；移除 `games` 服务时须同步将 `proxy_group` 改为其他服务 ID 或 `null`。
+
+例如，以下配置要求所有平台都存在游戏组。它只影响白名单命中的 STUN，不会改变普通游戏 UDP 的分流。
+
+```json
+{"privacy":{"stun_allow":{"outbound":"Proxy","proxy_group":"games"}}}
+```
+
 调优只补齐来源节点缺失的值；
 例如 `tcp_keep_alive: null` 取消平台默认值，不会清除节点显式设置。
 
@@ -155,7 +214,9 @@ Windows、Android 的默认 `auto_redirect` 为 `null`。
 ```json
 {
   "route": {
-    "sniff_excluded_ports": { "append": [8080], "remove": [21] }
+    "sniff": {
+      "excluded_ports": { "append": [8080], "remove": [21] }
+    }
   }
 }
 ```
@@ -169,7 +230,7 @@ Windows、Android 的默认 `auto_redirect` 为 `null`。
 例如追加服务的 `rule_sets: ["games"]`，或追加来源的 `tags: ["netflix"]`。
 这与对已有数组路径进行覆盖所需的操作包装不同。新增实体必须包含所有必填字段。
 
-对象数组另支持以下显式按键操作。地区、服务和 resolver 使用 `id`；规则集来源使用
+对象数组另支持以下显式按键操作。地区与服务使用 `id`；规则集来源使用
 `tag` 选择其 `tags` 中包含该标签的整个来源对象，修改会影响该组全部标签，不自动拆组。
 
 | 操作 | 内容 | 位置语义 |
@@ -224,7 +285,7 @@ Windows、Android 的默认 `auto_redirect` 为 `null`。
 ```bash
 BOXFORGE_features__api__enabled=true \
 BOXFORGE_dns__timeout=8s \
-BOXFORGE_route__sniff_excluded_ports='{"replace":[22,3306]}' \
+BOXFORGE_route__sniff__excluded_ports='{"replace":[22,3306]}' \
 dotnet run --project src/BoxForge.Cli -- generate --platform Linux
 ```
 
@@ -243,9 +304,9 @@ dotnet run --project src/BoxForge.Cli -- generate --platform Linux
 
 ### 查看有效配置
 
-`profile show --resolved --profile profile.json` 输出纯 JSON，
-`platforms` 中每个平台是已计算完成的五分区快照，不嵌套 `platforms`；
-根与平台项均无 `version` 字段。
+`profile show --resolved [--platform Android|Linux|Windows|all] [--profile profile.json]` 输出纯 JSON：
+省略 `--platform` 或传入 `all` 时输出根分区及 `platforms` 下各平台完整六分区快照；
+传入单一平台时仅输出该平台的有效六分区快照，不含 `platforms` 字段。根与平台项均无 `version` 字段。
 该输出用于观察与追溯，不是可直接重载的差异覆盖文件；其中数组是已解析的数据，
 覆盖文件中的数组路径则要求操作对象；不支持 `profile diff` 或 JSON Schema。
 
@@ -369,30 +430,30 @@ HTTPDNS 得到的 IP 只有在域名可由映射或嗅探取得时才能被域�
 
 ```json
 {
-  "dns": { "control_resolver": "alidns-secondary" }
+  "dns": { "control_resolver": "DomesticSecondary" }
 }
 ```
 
-也可使用 `BOXFORGE_dns__control_resolver=alidns-secondary`。仅接受 `alidns`（默认）和
-`alidns-secondary`。此选择统一用于节点、DIRECT、Tailscale 默认解析及规则集和 Dashboard HTTP 客户端。
+也可使用 `BOXFORGE_dns__control_resolver=DomesticSecondary`。仅接受 `DomesticPrimary`（默认）和
+`DomesticSecondary`。此选择统一用于节点、DIRECT、Tailscale 默认解析及规则集和 Dashboard HTTP 客户端。
 仅手动切换，不开启监听，不改变应用 DNS 分类或主备顺序。禁止绑定经代理的 resolver，以免循环依赖。
 单独修改此选项不改变 `dns` 输出段和缓存身份。
 
-`dns.resolvers` 使用完整实体 `id`、`server`、`server_name`。
-四个固定角色及 tag 如下。整体替换时须提供完整实体；局部修改使用按 `id` 选择的
-`patch`，例如 `{"id":"alidns","server":"223.6.6.6"}`。
+`dns.resolvers` 是固定四角色命名对象，每个角色包含 `server` 和 `server_name`，支持直接稀疏覆盖，例如
+`{"dns":{"resolvers":{"domestic_primary":{"server":"223.6.6.6"}}}}` 或环境变量
+`BOXFORGE_dns__resolvers__proxy_primary__server=9.9.9.9`：
 
-| 固定 ID | 固定 tag | 固定角色 |
+| 角色键 | 生成内部 tag | 固定角色 |
 | --- | --- | --- |
-| `alidns` | `dns-direct-alidns` | 国内主解析器，默认控制面引导，直连 |
-| `alidns-secondary` | `dns-direct-alidns-secondary` | 国内备用解析器，默认 AliDNS `223.6.6.6`，直连 |
-| `cloudflare` | `dns-proxy-cloudflare` | GLOBAL 主解析器及 DNS final，经主代理组 |
-| `google` | `dns-proxy-google` | GLOBAL 备用解析器，经主代理组 |
+| `domestic_primary` | `dns-direct-alidns` | 国内主解析器，默认控制面引导，直连 |
+| `domestic_secondary` | `dns-direct-alidns-secondary` | 国内备用解析器，默认 AliDNS `223.6.6.6`，直连 |
+| `proxy_primary` | `dns-proxy-cloudflare` | GLOBAL 主解析器及 DNS final，经主代理组 |
+| `proxy_secondary` | `dns-proxy-google` | GLOBAL 备用解析器，经主代理组 |
 
 国内主备默认分别使用 AliDNS `223.5.5.5` 和 `223.6.6.6`，TLS 名称均为
 `dns.alidns.com`；两者属于同一服务商，不提供跨服务商冗余。
-旧 profile 中备用解析器的 `tencent` ID 须改为 `alidns-secondary`，不保留旧 ID 别名。
-显式覆盖此角色的地址和 TLS 名称仍按覆盖值执行。
+旧版数组形式的 `dns.resolvers` 与旧厂商 ID（`alidns`/`alidns-secondary`/`tencent`）不再兼容。
+显式覆盖任意角色的地址和 TLS 名称均按覆盖值执行，同时保留既有生成 tag 与缓存命名空间约定。
 
 每个服务另生成 `dns-service-{id}-cloudflare` 和 `dns-service-{id}-google`，
 复用对应 resolver 的地址和 TLS 名称，连接出口为该服务选择组。
@@ -465,9 +526,7 @@ DNS evaluate/respond 的响应 tag 使用 `response-范围-优先级`：
 | 内容 | 固定值 |
 | --- | --- |
 | Tailscale 状态目录 | `tailscale` |
-| `accept_routes` | `true` |
-| `on_demand` | `true` |
-| sing-box API（启用时） | `127.0.0.1:9090` |
+| sing-box API 监听地址（启用时） | `127.0.0.1` |
 | Dashboard 目录（启用时） | `dashboard` |
 
 没有使用值的可选字段（`control_url`、`hostname`、`exit_node` 和

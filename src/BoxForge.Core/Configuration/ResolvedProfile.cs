@@ -17,28 +17,14 @@ public sealed class ResolvedProfile
 
     internal ResolvedProfile(BuiltInProfile data, TargetPlatform platform)
     {
-        this.data = data;
         Platform = platform;
         (Regions, reservedTags) = ValidateDefinitions(data, validateReferences: true);
-        Settings = new PlatformProfile
-        {
-            AddressFamily = Dns.AddressFamily,
-            DnsAddressMode = Dns.AddressMode,
-            DnsSelectionMode = Dns.SelectionMode,
-            StrictRoute = Route.StrictRoute,
-            AutoRedirect = Route.AutoRedirect,
-            MultiQueue = Route.MultiQueue,
-            TunAddresses = Route.TunAddresses,
-            ConnectTimeout = Tuning.ConnectTimeout,
-            TcpKeepAlive = Tuning.TcpKeepAlive,
-            TcpKeepAliveInterval = Tuning.TcpKeepAliveInterval,
-            UrlTestInterval = Tuning.UrlTestInterval,
-            TaildropDirectory = Features.Tailscale.TaildropDirectory
-        };
+        this.data = data;
         ValidateSettings();
     }
 
     public ImmutableArray<RegionDefinition> Regions { get; }
+    public LogProfile Log => data.Log;
     public FeaturesProfile Features => data.Features;
     public DnsProfile Dns => data.Dns;
     public RouteProfile Route => data.Route;
@@ -46,12 +32,11 @@ public sealed class ResolvedProfile
     public PrivacyProfile Privacy => data.Privacy;
     public ImmutableArray<ServiceDefinition> Services => data.Route.Services;
     public TargetPlatform Platform { get; }
-    public PlatformProfile Settings { get; }
 
     internal ImmutableArray<RouteRuleSetProfile> RuleSets => data.Route.RuleSets;
-    internal DnsResolverProfile GetResolver(string id) => data.Dns.Resolvers.Single(resolver => resolver.Id == id);
     public bool IsReservedTag(string tag) => reservedTags.Contains(tag);
-    public string ToResolvedJson() => JsonSerializer.Serialize(data, BuiltInProfile.SnapshotJsonOptions);
+    public string ToResolvedJson() => JsonSerializer.Serialize(ToPlatformSnapshot(), BuiltInProfile.SnapshotJsonOptions);
+
     internal JsonElement ToPlatformSnapshot()
     {
         var json = JsonSerializer.SerializeToNode(data, BuiltInProfile.JsonOptions)!.AsObject();
@@ -62,9 +47,34 @@ public sealed class ResolvedProfile
     internal static (ImmutableArray<RegionDefinition> Regions, ImmutableHashSet<string> ReservedTags) ValidateDefinitions(
         BuiltInProfile data, bool validateReferences)
     {
-        ValidateBlockDomains(data.Route.Block.Domain, "profile.route.block.domain", wildcard: false);
-        ValidateBlockDomains(data.Route.Block.DomainSuffix, "profile.route.block.domain_suffix", wildcard: false);
-        ValidateBlockDomains(data.Route.Block.DomainWildcard, "profile.route.block.domain_wildcard", wildcard: true);
+        ValidateUniqueDomains(data.Route.Block.Domain, "profile.route.block.domain", wildcard: false);
+        ValidateUniqueDomains(data.Route.Block.DomainSuffix, "profile.route.block.domain_suffix", wildcard: false);
+        ValidateUniqueDomains(data.Route.Block.DomainWildcard, "profile.route.block.domain_wildcard", wildcard: true);
+
+        var allow = data.Privacy.StunAllow;
+        const string stunPath = "profile.privacy.stun_allow";
+        if (!Enum.IsDefined(allow.Outbound))
+            throw new ProfileValidationException(stunPath + ".outbound", "profile.privacy.stun_allow.outbound: STUN 出口必须为 Proxy、Direct 或 Route。");
+        ValidateUniqueDomains(allow.Domain, stunPath + ".domain");
+        ValidateUniqueDomains(allow.DomainSuffix, stunPath + ".domain_suffix");
+        var seenCidrs = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < allow.IpCidr.Length; i++)
+        {
+            if (allow.IpCidr[i].Contains('%') || !CidrHelper.TryParseCanonical(allow.IpCidr[i], out _))
+                throw new ProfileValidationException($"{stunPath}.ip_cidr[{i}]", "profile.privacy.stun_allow.ip_cidr: 必须为规范的 IPv4 或 IPv6 CIDR 网络地址。");
+            if (!seenCidrs.Add(allow.IpCidr[i]))
+                throw new ProfileValidationException($"{stunPath}.ip_cidr[{i}]", "profile.privacy.stun_allow.ip_cidr: 不能包含重复 CIDR。");
+        }
+        var seenProcesses = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < allow.ProcessName.Length; i++)
+        {
+            string name = allow.ProcessName[i];
+            if (name.Length == 0 || name != name.Trim() || name.Any(char.IsControl) || name.IndexOfAny(['/', '\\', '*', '?']) >= 0)
+                throw new ProfileValidationException($"{stunPath}.process_name[{i}]", "profile.privacy.stun_allow.process_name: 必须为不含路径和通配符的进程名。");
+            if (!seenProcesses.Add(name))
+                throw new ProfileValidationException($"{stunPath}.process_name[{i}]", "profile.privacy.stun_allow.process_name: 不能包含重复进程名。");
+        }
+
         var ruleSetTags = new HashSet<string>(StringComparer.Ordinal);
         for (int sourceIndex = 0; sourceIndex < data.Route.RuleSets.Length; sourceIndex++)
         {
@@ -76,35 +86,31 @@ public sealed class ResolvedProfile
                 ValidateId(source.Tags[tag], ruleSetTags, $"route.rule_sets[{sourceIndex}].tags[{tag}]");
             ValidateRuleSetUrl(source.Url, sourcePath + ".url");
             if (!GoDurationHelper.TryNormalizePositiveExtendedDuration(source.UpdateInterval, out _))
-                throw new ProfileValidationException(sourcePath + ".update_interval", "profile.rule_sets.update_interval: 必须为有效的正 duration，且不能超出 int64 纳秒范围。");
+                throw new ProfileValidationException(sourcePath + ".update_interval", "profile.route.rule_sets.update_interval: 必须为有效的正 duration，且不能超出 int64 纳秒范围。");
             if (source.Tags.Length > 1 && !source.Url.Contains("{tag}", StringComparison.Ordinal))
                 throw new ProfileValidationException(sourcePath + ".url", "profile.route.rule_sets.url: 多标签来源必须包含 {tag} 占位符。");
         }
         if (validateReferences && !ruleSetTags.IsSupersetOf([RuleSetTags.Ads, RuleSetTags.Cn, RuleSetTags.CnIp]))
             throw new ProfileValidationException("profile.route.rule_sets", "profile.route.rule_sets: 必须保留广告与国内规则集。");
-        var resolverIds = new HashSet<string>(StringComparer.Ordinal);
-        for (int index = 0; index < data.Dns.Resolvers.Length; index++)
+
+        if (!Enum.IsDefined(data.Dns.ControlResolver))
+            throw new ProfileValidationException("profile.dns.control_resolver",
+                "profile.dns.control_resolver: 仅允许直连解析器 DomesticPrimary 或 DomesticSecondary。");
+        if (data.Dns.Resolvers is null)
+            throw new ProfileValidationException("profile.dns.resolvers", "profile.dns.resolvers: 必须为对象。");
+        foreach (var (role, resolver) in data.Dns.Resolvers.All())
         {
-            var resolver = data.Dns.Resolvers[index];
-            string resolverPath = $"profile.dns.resolvers[{index}]";
-            if (resolver is null) throw new ProfileValidationException("profile.dns.resolvers", "profile.dns.resolvers: 元素必须为对象。");
-            if (!resolverIds.Add(resolver.Id))
-                throw new ProfileValidationException(resolverPath + ".id", "profile.resolvers.id: 不能重复。");
+            string resolverPath = $"profile.dns.resolvers.{role}";
+            if (resolver is null)
+                throw new ProfileValidationException(resolverPath, $"{resolverPath}: 必须为对象。");
             if (!IPAddress.TryParse(resolver.Server, out var address)
                 || address.AddressFamily != AddressFamily.InterNetwork || address.ToString() != resolver.Server
                 || address.GetAddressBytes()[0] is 0 or >= 224)
-                throw new ProfileValidationException(resolverPath + ".server", "profile.resolvers.server: 必须为规范的单播 IPv4 字面量，不能使用域名、IPv6、0.* 或首段大于等于 224 的地址。");
-            if (resolver.ServerName.Length is < 1 or > 253 || IPAddress.TryParse(resolver.ServerName, out _)
-                || resolver.ServerName.Split('.').Any(label => label.Length is < 1 or > 63
-                    || label[0] == '-' || label[^1] == '-'
-                    || label.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')))
-                throw new ProfileValidationException(resolverPath + ".server_name", "profile.resolvers.server_name: 必须为有效的 ASCII DNS 名称，不能为 IP、URL 或通配符。");
+                throw new ProfileValidationException(resolverPath + ".server", "profile.dns.resolvers.server: 必须为规范的单播 IPv4 字面量，不能使用域名、IPv6、0.* 或首段大于等于 224 的地址。");
+            if (!DomainNameHelper.IsValid(resolver.ServerName))
+                throw new ProfileValidationException(resolverPath + ".server_name", "profile.dns.resolvers.server_name: 必须为有效的 ASCII DNS 名称，不能为 IP、URL 或通配符。");
         }
-        if (data.Dns.ControlResolver is not ("alidns" or "alidns-secondary"))
-            throw new ProfileValidationException("profile.dns.control_resolver",
-                "profile.dns.control_resolver: 仅允许直连解析器 alidns 或 alidns-secondary。");
-        if (!resolverIds.SetEquals(["alidns", "alidns-secondary", "cloudflare", "google"]))
-            throw new ProfileValidationException("profile.dns.resolvers", "profile.resolvers: 必须保留四个固定 resolver ID。");
+
         var reservedTags = new HashSet<string>(StringComparer.Ordinal)
         {
             SingboxTags.MainProxyGroup,
@@ -128,6 +134,7 @@ public sealed class ResolvedProfile
         for (int source = 0; source < data.Route.RuleSets.Length; source++)
             for (int tag = 0; tag < data.Route.RuleSets[source].Tags.Length; tag++)
                 ReserveTag(data.Route.RuleSets[source].Tags[tag], $"route.rule_sets[{source}].tags[{tag}]");
+
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var regions = ImmutableArray.CreateBuilder<RegionDefinition>();
         for (int index = 0; index < data.Route.Regions.Length; index++)
@@ -139,7 +146,7 @@ public sealed class ResolvedProfile
             ReserveTag(region.DisplayName, regionPath + ".display_name");
             ReserveTag($"{region.DisplayName} AUTO", regionPath + ".display_name");
             if (string.IsNullOrWhiteSpace(region.Pattern))
-                throw new ProfileValidationException("profile." + regionPath + ".pattern", "profile.regions.pattern: 匹配表达式不能为空。");
+                throw new ProfileValidationException("profile." + regionPath + ".pattern", "profile.route.regions.pattern: 匹配表达式不能为空。");
             try
             {
                 regions.Add(new RegionDefinition(region.Id, region.DisplayName,
@@ -148,9 +155,10 @@ public sealed class ResolvedProfile
             }
             catch (ArgumentException ex)
             {
-                throw new ProfileValidationException("profile." + regionPath + ".pattern", "profile.regions.pattern: 无效的正则表达式。", ex);
+                throw new ProfileValidationException("profile." + regionPath + ".pattern", "profile.route.regions.pattern: 无效的正则表达式。", ex);
             }
         }
+
         var serviceIds = new HashSet<string>(StringComparer.Ordinal);
         for (int index = 0; index < data.Route.Services.Length; index++)
         {
@@ -160,13 +168,13 @@ public sealed class ResolvedProfile
             ValidateId(service.Id, serviceIds, servicePath + ".id");
             ReserveTag(service.Name, servicePath + ".name");
             if (validateReferences && service.DefaultRegion is { } id && !ids.Contains(id))
-                throw new ProfileValidationException("profile." + servicePath + ".default_region", "profile.services.default_region: 引用了不存在的地区。");
+                throw new ProfileValidationException("profile." + servicePath + ".default_region", "profile.route.services.default_region: 引用了不存在的地区。");
             if (service.RuleSets.IsDefaultOrEmpty || (validateReferences && service.RuleSets.Any(tag => !ruleSetTags.Contains(tag)))
                 || service.RuleSets.Distinct(StringComparer.Ordinal).Count() != service.RuleSets.Length)
-                throw new ProfileValidationException("profile." + servicePath + ".rule_sets", "profile.services.rule_sets: 必须为非空、不重复且全部引用已声明 rule-set 的数组。");
+                throw new ProfileValidationException("profile." + servicePath + ".rule_sets", "profile.route.services.rule_sets: 必须为非空、不重复且全部引用已声明 rule-set 的数组。");
             if (validateReferences && service.RuleSets.Contains(RuleSetTags.CnIp))
                 throw new ProfileValidationException("profile." + servicePath + ".rule_sets",
-                    "profile.services.rule_sets: cnip 为 IP 专用规则集，不能用于服务 DNS 查询前分类。");
+                    "profile.route.services.rule_sets: cnip 为 IP 专用规则集，不能用于服务 DNS 查询前分类。");
         }
         for (int index = 0; index < data.Route.Services.Length; index++)
         {
@@ -177,6 +185,9 @@ public sealed class ResolvedProfile
             foreach (string suffix in new[] { "primary", "secondary", "primary-a", "secondary-a", "primary-aaaa", "secondary-aaaa" })
                 ReserveTag($"response-service-{service.Id}-{suffix}", servicePath + ".id");
         }
+        if (validateReferences && allow.ProxyGroup is { } proxyGroup && !serviceIds.Contains(proxyGroup))
+            throw new ProfileValidationException(stunPath + ".proxy_group",
+                "profile.privacy.stun_allow.proxy_group: 必须为已声明的服务 ID 或 null。");
         return (regions.ToImmutable(), reservedTags.ToImmutableHashSet(StringComparer.Ordinal));
 
         void ReserveTag(string tag, string field)
@@ -188,55 +199,57 @@ public sealed class ResolvedProfile
 
     private void ValidateSettings()
     {
+        if (!Enum.IsDefined(Log.Level))
+            throw new ProfileValidationException("profile.log.level", "profile.log.level: 无效的日志级别。");
+        if (Features.Api.ListenPort is < 1 or > 65535)
+            throw new ProfileValidationException("profile.features.api.listen_port", "profile.features.api.listen_port: 必须为 1–65535 的有效端口。");
+        if (string.IsNullOrWhiteSpace(Features.Tailscale.TaildropDirectory) || Features.Tailscale.TaildropDirectory.Any(char.IsControl))
+            throw new ProfileValidationException("profile.features.tailscale.taildrop_directory",
+                "profile.features.tailscale.taildrop_directory: 不能为空或包含控制字符。");
         if (!data.Route.Regions.Any(region => region.Id == Route.MainDefaultRegion))
             throw new ProfileValidationException("profile.route.main_default_region", "profile.route.main_default_region: 必须引用已声明地区。");
-        TargetPlatform platform = Platform;
-        var settings = Settings;
-        string path = $"profile.platforms.{platform}";
-        if (!Enum.IsDefined(settings.AddressFamily) || !Enum.IsDefined(settings.DnsSelectionMode)
-            || !Enum.IsDefined(settings.DnsAddressMode))
-            throw new ProfileValidationException("profile.dns", $"{path}: 无效的地址族、DNS 地址模式或 DNS 选择模式。");
-        if (platform != TargetPlatform.Linux && settings.MultiQueue == true)
-            throw new ProfileValidationException("profile.route.multi_queue", $"{path}.multi_queue: 仅支持 Linux。");
-        if (platform == TargetPlatform.Windows && settings.AutoRedirect == true)
-            throw new ProfileValidationException("profile.route.auto_redirect", $"{path}.auto_redirect: 不支持 Windows。");
-        Duration(settings.ConnectTimeout, "profile.tuning.connect_timeout");
-        Duration(settings.UrlTestInterval, "profile.tuning.url_test_interval");
-        if (settings.TcpKeepAlive is { } keepAlive) Duration(keepAlive, "profile.tuning.tcp_keep_alive");
-        if (settings.TcpKeepAliveInterval is { } interval) Duration(interval, "profile.tuning.tcp_keep_alive_interval");
-        if (string.IsNullOrWhiteSpace(settings.TaildropDirectory) || settings.TaildropDirectory.Any(char.IsControl))
-            throw new ProfileValidationException("profile.features.tailscale.taildrop_directory", $"{path}.taildrop_directory: 不能为空或包含控制字符。");
+        if (!Enum.IsDefined(Dns.AddressFamily) || !Enum.IsDefined(Dns.SelectionMode) || !Enum.IsDefined(Dns.AddressMode))
+            throw new ProfileValidationException("profile.dns", "profile.dns: 无效的地址族、DNS 地址模式或 DNS 选择模式。");
+        ValidateUniqueDomains(Dns.LocalDomainSuffixes, "profile.dns.local_domain_suffixes");
+        if (Platform != TargetPlatform.Linux && Route.Tun.MultiQueue == true)
+            throw new ProfileValidationException("profile.route.tun.multi_queue", "profile.route.tun.multi_queue: 仅支持 Linux。");
+        if (Platform == TargetPlatform.Windows && Route.Tun.AutoRedirect == true)
+            throw new ProfileValidationException("profile.route.tun.auto_redirect", "profile.route.tun.auto_redirect: 不支持 Windows。");
+
+        Duration(Tuning.ConnectTimeout, "profile.tuning.connect_timeout");
+        Duration(Tuning.UrlTestInterval, "profile.tuning.url_test_interval");
+        Duration(Tuning.UrlTestIdleTimeout, "profile.tuning.url_test_idle_timeout");
+        if (GoDurationHelper.Nanoseconds(Tuning.UrlTestInterval) > GoDurationHelper.Nanoseconds(Tuning.UrlTestIdleTimeout))
+            throw new ProfileValidationException("profile.tuning.url_test_interval",
+                "profile.tuning.url_test_interval: 不能大于 tuning.url_test_idle_timeout。");
+        if (Tuning.TcpKeepAlive is { } keepAlive) Duration(keepAlive, "profile.tuning.tcp_keep_alive");
+        if (Tuning.TcpKeepAliveInterval is { } interval) Duration(interval, "profile.tuning.tcp_keep_alive_interval");
+
         var families = new HashSet<AddressFamily>();
         var tunCidrs = new List<Cidr>();
-        foreach (string address in settings.TunAddresses)
+        foreach (string address in Route.Tun.Addresses)
         {
-            if (address is null) throw new ProfileValidationException("profile.route.tun_addresses", $"{path}.tun_addresses: 元素必须为 CIDR 字符串。");
-            string[] parts = address.Split('/');
-            if (parts.Length != 2 || !IPAddress.TryParse(parts[0], out var ip) || ip.ToString() != parts[0]
-                || !int.TryParse(parts[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int prefix)
-                || parts[1] != prefix.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                || prefix < 1 || prefix > (ip.AddressFamily == AddressFamily.InterNetwork ? 32 : 128)
-                || ip.IsIPv4MappedToIPv6 || !families.Add(ip.AddressFamily))
-                throw new ProfileValidationException("profile.route.tun_addresses", $"{path}.tun_addresses: 必须是规范且不重复地址族的 CIDR 地址。");
-            tunCidrs.Add(new Cidr(ip.AddressFamily, ip.GetAddressBytes(), prefix));
+            if (!CidrHelper.TryParseCanonicalAddressPrefix(address, out Cidr tun) || !families.Add(tun.Family))
+                throw new ProfileValidationException("profile.route.tun.addresses", "profile.route.tun.addresses: 必须是规范且不重复地址族的 CIDR 地址。");
+            tunCidrs.Add(tun);
         }
         if (!families.SetEquals([AddressFamily.InterNetwork, AddressFamily.InterNetworkV6]))
-            throw new ProfileValidationException("profile.route.tun_addresses", $"{path}.tun_addresses: 必须同时提供 IPv4 与 IPv6 捕获地址。");
-        ValidateFakeIp(Dns.FakeIp, tunCidrs, settings.DnsAddressMode);
-        Duration(Route.SniffTimeout, "profile.route.sniff_timeout");
-        Duration(Tuning.UrlTestIdleTimeout, "profile.tuning.url_test_idle_timeout");
+            throw new ProfileValidationException("profile.route.tun.addresses", "profile.route.tun.addresses: 必须同时提供 IPv4 与 IPv6 捕获地址。");
+
+        ValidateFakeIp(Dns.FakeIp, tunCidrs, Dns.AddressMode);
+        Duration(Route.Sniff.Timeout, "profile.route.sniff.timeout");
         Duration(Dns.Timeout, "profile.dns.timeout");
         if (!Uri.TryCreate(Tuning.UrlTestUrl, UriKind.Absolute, out var probe) || probe.Scheme is not ("http" or "https")
             || string.IsNullOrEmpty(probe.Host) || !string.IsNullOrEmpty(probe.UserInfo) || !string.IsNullOrEmpty(probe.Fragment)
             || Tuning.UrlTestUrl.Any(char.IsWhiteSpace) || !probe.IsWellFormedOriginalString())
             throw new ProfileValidationException("profile.tuning.url_test_url", "profile.tuning.url_test_url: 必须是有效的 HTTP(S) URL，不含用户信息或片段。");
         if (Tuning.UrlTestTolerance is < 1 or > ushort.MaxValue)
-            throw new ProfileValidationException("profile.tuning.url_test_tolerance", "profile: tolerance 必须在 1–65535ms 范围内；核心会将 0 解释为默认 50ms，不支持零容差。");
+            throw new ProfileValidationException("profile.tuning.url_test_tolerance", "profile.tuning.url_test_tolerance: tolerance 必须在 1–65535ms 范围内；核心会将 0 解释为默认 50ms，不支持零容差。");
         if (Dns.CacheCapacity == 0)
-            throw new ProfileValidationException("profile.dns.cache_capacity", "profile: 缓存容量必须为正。");
-        if (Route.SniffExcludedPorts.Any(port => port is < 1 or > 65535)
-            || Route.SniffExcludedPorts.Distinct().Count() != Route.SniffExcludedPorts.Length)
-            throw new ProfileValidationException("profile.route.sniff_excluded_ports", "profile: 排除端口必须有效且唯一。");
+            throw new ProfileValidationException("profile.dns.cache_capacity", "profile.dns.cache_capacity: 缓存容量必须为正。");
+        if (Route.Sniff.ExcludedPorts.Any(port => port is < 1 or > 65535)
+            || Route.Sniff.ExcludedPorts.Distinct().Count() != Route.Sniff.ExcludedPorts.Length)
+            throw new ProfileValidationException("profile.route.sniff.excluded_ports", "profile.route.sniff.excluded_ports: 排除端口必须有效且唯一。");
     }
 
     private void ValidateFakeIp(FakeIpProfile fakeIp, List<Cidr> tunCidrs, DnsAddressMode addressMode)
@@ -269,7 +282,7 @@ public sealed class ResolvedProfile
                     throw new ProfileValidationException("profile.dns.fakeip",
                         "profile.dns.fakeip: FakeIP 地址范围不能与 TUN 捕获地址重叠。");
             }
-            foreach (var resolver in Dns.Resolvers)
+            foreach (var (_, resolver) in Dns.Resolvers.All())
             {
                 IPAddress address = IPAddress.Parse(resolver.Server);
                 if (inet4.Contains(address) || inet6.Contains(address))
@@ -277,33 +290,22 @@ public sealed class ResolvedProfile
                         "profile.dns.fakeip: FakeIP 地址范围不能包含 DNS resolver 地址。");
             }
         }
-        ValidateFakeIpDomains(fakeIp.RealIpDomains, "profile.dns.fakeip.realip_domains");
-        ValidateFakeIpDomains(fakeIp.RealIpDomainSuffixes, "profile.dns.fakeip.realip_domain_suffixes");
+        ValidateUniqueDomains(fakeIp.RealIpDomains, "profile.dns.fakeip.realip_domains");
+        ValidateUniqueDomains(fakeIp.RealIpDomainSuffixes, "profile.dns.fakeip.realip_domain_suffixes");
     }
 
-    private static void ValidateFakeIpDomains(ImmutableArray<string> domains, string path)
+    private static void ValidateUniqueDomains(ImmutableArray<string> domains, string path, bool wildcard = false)
     {
-        ValidateBlockDomains(domains, path, wildcard: false);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int index = 0; index < domains.Length; index++)
         {
-            if (!seen.Add(domains[index]))
-                throw new ProfileValidationException($"{path}[{index}]",
-                    $"{path}: 不能包含重复域名。");
-        }
-    }
-
-    private static void ValidateBlockDomains(ImmutableArray<string> domains, string path, bool wildcard)
-    {
-        for (int index = 0; index < domains.Length; index++)
-        {
             string value = domains[index];
-            if (value.Length is < 1 or > 253 || IPAddress.TryParse(value, out _)
-                || value.Split('.').Any(label => label.Length is < 1 or > 63
-                    || label[0] == '-' || label[^1] == '-'
-                    || label.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-' && !(wildcard && c == '*'))))
+            if (!DomainNameHelper.IsValid(value, allowWildcard: wildcard))
                 throw new ProfileValidationException($"{path}[{index}]",
                     $"{path}: 必须是无前后点的 ASCII 域名；国际域名使用 punycode，只有 domain_wildcard 允许 *。");
+            if (!seen.Add(value))
+                throw new ProfileValidationException($"{path}[{index}]",
+                    $"{path}: 不能包含重复域名。");
         }
     }
 
@@ -313,10 +315,13 @@ public sealed class ResolvedProfile
             throw new ProfileValidationException($"{path}", $"{path}: 必须为有效的正 Go duration，且不能超出 int64 纳秒范围。");
     }
 
+    private static bool IsValidId(string id) =>
+        id is { Length: > 0 and <= 32 } && id[0] is >= 'a' and <= 'z'
+        && id.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
+
     private static void ValidateId(string id, HashSet<string> ids, string section)
     {
-        if (string.IsNullOrEmpty(id) || id.Length > 32 || id[0] is < 'a' or > 'z'
-            || id.Any(c => c is not (>= 'a' and <= 'z' or >= '0' and <= '9' or '-')) || !ids.Add(id))
+        if (!IsValidId(id) || !ids.Add(id))
             throw new ProfileValidationException($"profile.{section}", $"profile.{section}: id 必须唯一，且为以小写字母开头的 1–32 位小写字母、数字或连字符。");
     }
 
@@ -328,9 +333,9 @@ public sealed class ResolvedProfile
             || !Uri.TryCreate(expanded, UriKind.Absolute, out var uri) || !uri.IsWellFormedOriginalString()
             || uri.Scheme != Uri.UriSchemeHttps || string.IsNullOrEmpty(uri.Host)
             || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0)
-            throw new ProfileValidationException(path, "profile.rule_sets.url: 必须为绝对 HTTPS URL，不含空白、用户信息、片段或未知占位符。");
+            throw new ProfileValidationException(path, "profile.route.rule_sets.url: 必须为绝对 HTTPS URL，不含空白、用户信息、片段或未知占位符。");
         int authorityEnd = url.IndexOfAny(['/', '?', '#'], url.IndexOf("://", StringComparison.Ordinal) + 3);
         if (url[..(authorityEnd < 0 ? url.Length : authorityEnd)].Contains("{tag}", StringComparison.Ordinal))
-            throw new ProfileValidationException(path, "profile.rule_sets.url: {tag} 只能位于路径或查询部分。");
+            throw new ProfileValidationException(path, "profile.route.rule_sets.url: {tag} 只能位于路径或查询部分。");
     }
 }

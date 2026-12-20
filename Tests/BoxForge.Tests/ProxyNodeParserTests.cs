@@ -39,7 +39,7 @@ public sealed class ProxyNodeParserTests
             ParseHysteria2(CreateNode("hysteria2", new Hashtable { ["password"] = "test-only", ["up"] = 100 })),
             ParseHysteria2(CreateNode("hysteria2", new Hashtable { ["password"] = "test-only", ["up"] = 0 }))
         ];
-        var profile = BoxForgeProfile.Default.Resolve(platform).Settings;
+        var profile = BoxForgeProfile.Default.Resolve(platform).Tuning;
         foreach (ProxyNode original in nodes)
         {
             ProxyNode source = explicitConnection
@@ -302,7 +302,7 @@ public sealed class ProxyNodeParserTests
         Assert.That(node.HopInterval?.MaximumSeconds, Is.EqualTo(maximum));
         foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
         {
-            var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(platform).Settings));
+            var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(platform).Tuning));
             Assert.That(tuned.HopInterval, Is.EqualTo(minimum is null ? "30s" : minimum + "s"));
             Assert.That(tuned.HopIntervalMax, Is.EqualTo(minimum is null ? "60s" : maximum is null ? null : maximum + "s"));
         }
@@ -319,7 +319,7 @@ public sealed class ProxyNodeParserTests
         Hysteria2Node node = ParseHysteria2(CreateNode("hysteria2", fields));
         Assert.That(node.UploadMegabitsPerSecond, Is.EqualTo(expected));
         Assert.That(node.BbrProfile, Is.Null);
-        var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Settings));
+        var tuned = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Tuning));
         Assert.That(tuned.UpMbps, Is.EqualTo(expected));
         Assert.That(tuned.BbrProfile, Is.EqualTo(expected > 0 ? null : "standard"));
     }
@@ -443,7 +443,7 @@ public sealed class ProxyNodeParserTests
         }));
         foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
         {
-            var outbound = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(platform).Settings));
+            var outbound = (Hysteria2Outbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(platform).Tuning));
             Assert.That(outbound.ServerPorts, Is.EqualTo(new[] { "443:444", "8443:8443" }));
             Assert.That(outbound.HopInterval, Is.EqualTo("20s"));
             Assert.That(outbound.HopIntervalMax, Is.Null);
@@ -603,7 +603,7 @@ public sealed class ProxyNodeParserTests
         }));
         foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
         {
-            var outbound = (AnyTlsOutbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(platform).Settings));
+            var outbound = (AnyTlsOutbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(platform).Tuning));
             Assert.That(outbound.Password, Is.EqualTo(" test-only "));
             Assert.That(outbound.IdleSessionTimeout, Is.EqualTo("15s"));
             Assert.That(outbound.IdleSessionCheckInterval, Is.EqualTo(".5s"));
@@ -752,7 +752,7 @@ public sealed class ProxyNodeParserTests
         }));
         foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
         {
-            var outbound = (TrojanOutbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(platform).Settings));
+            var outbound = (TrojanOutbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(node, BoxForgeProfile.Default.Resolve(platform).Tuning));
             Assert.That(outbound.Tls!.Alpn, Is.EqualTo(new[] { "h2", "http/1.1", "h2" }));
             outbound.Tls.Alpn!.Clear();
         }
@@ -836,7 +836,7 @@ public sealed class ProxyNodeParserTests
         foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
         {
             var outbound = (VlessOutbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(
-                node, BoxForgeProfile.Default.Resolve(platform).Settings));
+                node, BoxForgeProfile.Default.Resolve(platform).Tuning));
             Assert.That(outbound.Tls!.Insecure, Is.False);
             Assert.That(outbound.Tls.Alpn, Is.EqualTo(new[] { "h2", "http/1.1", "h2" }));
             outbound.Tls.Alpn!.Clear();
@@ -1200,7 +1200,7 @@ public sealed class ProxyNodeParserTests
             foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
             {
                 ProxyOutbound outbound = SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(
-                    source, BoxForgeProfile.Default.Resolve(platform).Settings));
+                    source, BoxForgeProfile.Default.Resolve(platform).Tuning));
                 using var json = System.Text.Json.JsonDocument.Parse(SerializeOutbound(outbound));
                 var hashes = json.RootElement.GetProperty("outbounds")[0].GetProperty("tls").GetProperty("certificate_sha256");
                 Assert.That(hashes.GetArrayLength(), Is.EqualTo(1));
@@ -1270,7 +1270,7 @@ public sealed class ProxyNodeParserTests
             foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
             {
                 ProxyOutbound outbound = SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(
-                    source, BoxForgeProfile.Default.Resolve(platform).Settings));
+                    source, BoxForgeProfile.Default.Resolve(platform).Tuning));
                 using var json = System.Text.Json.JsonDocument.Parse(SerializeOutbound(outbound));
                 Assert.That(json.RootElement.GetProperty("outbounds")[0].GetProperty("tls").GetProperty("certificate").GetString(), Is.EqualTo(expected));
                 Assert.That(GetTls(outbound)!.Insecure, Is.Null);
@@ -1356,7 +1356,7 @@ public sealed class ProxyNodeParserTests
         { Connection = new ConnectionSettings("9s", "2m", "15s") };
         foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
         {
-            ProxyOutbound tuned = SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(source, BoxForgeProfile.Default.Resolve(platform).Settings));
+            ProxyOutbound tuned = SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(source, BoxForgeProfile.Default.Resolve(platform).Tuning));
             OutboundTls tls = GetTls(tuned)!;
             Assert.That(SerializeOutbound(tuned), Is.EqualTo(SerializeOutbound(SingboxNodeEmitter.Emit(source))));
             Assert.That(tls.Alpn, Is.EqualTo(new[] { "h2" }));
@@ -1377,7 +1377,7 @@ public sealed class ProxyNodeParserTests
         foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
         {
             var outbound = (TuicOutbound)SingboxNodeEmitter.Emit(OutboundTuningPolicy.Apply(
-                source, BoxForgeProfile.Default.Resolve(platform).Settings));
+                source, BoxForgeProfile.Default.Resolve(platform).Tuning));
             Assert.Multiple(() =>
             {
                 Assert.That(outbound.Uuid, Is.EqualTo(uuid));

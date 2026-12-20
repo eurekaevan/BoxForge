@@ -169,18 +169,29 @@ internal static class ProfileOverlay
         return matches[0];
     }
 
+    internal static JsonObject SerializeToObject(BuiltInProfile original) =>
+        JsonSerializer.SerializeToNode(original, BuiltInProfile.JsonOptions)!.AsObject();
+
     // Only skip static checks for the same untouched snapshot already checked by ValidateStructure.
-    internal static BuiltInProfile Apply(BuiltInProfile original, JsonObject overlay, string path,
-        bool structureValidated = false)
+    internal static void MergeObject(JsonObject target, JsonObject overlay, string path, bool structureValidated = false)
     {
-        var target = JsonSerializer.SerializeToNode(original, BuiltInProfile.JsonOptions)!.AsObject();
         foreach (var (name, value) in overlay)
         {
             if (name == "platforms") continue;
             Merge(target, name, value, path, typeof(BuiltInProfile), structureValidated);
         }
-        return (BuiltInProfile?)Deserialize(target, typeof(BuiltInProfile), path)
-            ?? throw new ProfileValidationException("profile", "profile: 必须为对象。");
+    }
+
+    internal static BuiltInProfile DeserializeRoot(JsonObject target, string path) =>
+        (BuiltInProfile?)Deserialize(target, typeof(BuiltInProfile), path)
+        ?? throw new ProfileValidationException("profile", "profile: 必须为对象。");
+
+    internal static BuiltInProfile Apply(BuiltInProfile original, JsonObject overlay, string path,
+        bool structureValidated = false)
+    {
+        var target = SerializeToObject(original);
+        MergeObject(target, overlay, path, structureValidated);
+        return DeserializeRoot(target, path);
     }
 
     private static void Merge(JsonObject target, string name, JsonNode? value, string path, Type type,
@@ -252,6 +263,7 @@ internal static class ProfileOverlay
             target[name] = value?.DeepClone();
         }
     }
+
     private static object? Deserialize(JsonNode? value, Type type, string path)
     {
         try { return value.Deserialize(type, BuiltInProfile.JsonOptions); }

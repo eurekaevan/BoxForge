@@ -67,7 +67,7 @@ dotnet run --project src/BoxForge.Cli -- generate
 | `--platform` | `all` | `Android`、`Linux`、`Windows` 或 `all`，不区分大小写 |
 
 BoxForge 支持 `generate` 和 `profile show --resolved`。后者可通过 `--profile`
-选择覆盖文件并输出最终快照。缺少子命令、传入未知选项或重复选项时，程序会输出
+选择覆盖文件，并可用 `--platform` 仅输出单个平台的最终快照。缺少子命令、传入未知选项或重复选项时，程序会输出
 用法并立即结束，不会读取 stdin。
 
 使用 `generate --core /absolute/path/to/sing-box` 时，CLI 将本次每份配置（含未变化项）
@@ -128,14 +128,14 @@ SIGKILL、断电等异常中断可能留下同级 `.{输出目录名}.boxforge-{
 
 ## 运行时配置
 
-profile 按 `features`、`dns`、`route`、`tuning`、`privacy` 分区，
+profile 按 `log`、`features`、`dns`、`route`、`tuning`、`privacy` 分区，
 `platforms` 为各平台的同结构稀疏覆盖。CLI 使用 `generate --profile profile.json`。
-对每个目标先合并内置、文件、统一环境的根值，再依来源顺序应用各平台层。
+合并采用按来源分层（Source-major）：依次应用内置（根 → 平台）、文件（根 → 平台）、统一环境（根 → 平台）与请求（根 → 平台）。
 数组覆盖使用显式操作；整体替换、追加、完整值删除之外，支持按 `id`/`tag` 原位 `patch`、
 `set`、`remove_by_key` 和 `insert_before`，见[数组操作](docs/configuration.md#数组操作)。
 旧环境开关被拒绝。格式与合并规则见
 [统一 profile](docs/configuration.md#统一-profile)。
-`profile show --resolved` 输出各平台完整快照，供检查和追溯，不能直接作为差异覆盖重载。
+`profile show --resolved` 输出各平台或指定平台的完整快照，供检查和追溯，不能直接作为差异覆盖重载。
 
 统一 `BOXFORGE_` 环境键与实际 profile 路径对应，`__` 分隔层级，键名不区分大小写。
 它们控制生成的 sing-box 配置。例如关闭
@@ -154,7 +154,7 @@ BOXFORGE_features__api__enabled=true \
 dotnet run --project src/BoxForge.Cli -- generate
 ```
 
-生成的 API 固定监听 `127.0.0.1:9090`，不接受远程监听配置。
+生成的 API 固定监听 `127.0.0.1`（默认端口 `9090`，可通过 `features.api.listen_port` 调整），不接受远程监听配置。
 
 TUN 地址、探测、连接和 DNS 参数可通过 profile 调整；字段与默认值见
 [配置参考](docs/configuration.md)。

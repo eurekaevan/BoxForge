@@ -69,8 +69,8 @@ internal sealed class BoxForgeEngine(
                     config.Dns
                 }));
                 config = config with { Experimental = ExperimentalBuilder.Build(cacheId, plan.Dns.AddressMode) };
-                configValidator.Validate(config, profiles[platform].Settings.AddressFamily,
-                    profiles[platform].Settings.DnsAddressMode);
+                configValidator.Validate(config, profiles[platform].Dns.AddressFamily,
+                    profiles[platform].Dns.AddressMode);
                 string content = configSerializer.Serialize(config);
                 artifacts.Add(new ConversionArtifact(
                     platform,

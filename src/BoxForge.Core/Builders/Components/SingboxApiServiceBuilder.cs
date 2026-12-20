@@ -6,9 +6,8 @@ namespace BoxForge.Builders.Components;
 internal static class SingboxApiServiceBuilder
 {
     private const string ListenAddress = "127.0.0.1";
-    private const int ListenPort = 9090;
 
-    internal static List<SingboxService> Emit(bool enabled)
+    internal static List<SingboxService> Emit(bool enabled, int listenPort = 9090)
     {
         if (!enabled)
         {
@@ -21,11 +20,11 @@ internal static class SingboxApiServiceBuilder
             {
                 Tag = SingboxTags.ApiService,
                 Listen = ListenAddress,
-                ListenPort = ListenPort,
+                ListenPort = listenPort,
                 AccessControlAllowOrigin =
                 [
-                    $"http://{ListenAddress}:{ListenPort}",
-                    $"http://localhost:{ListenPort}"
+                    $"http://{ListenAddress}:{listenPort}",
+                    $"http://localhost:{listenPort}"
                 ],
                 AccessControlAllowPrivateNetwork = false,
                 Dashboard = new ApiDashboardConfig

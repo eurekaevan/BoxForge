@@ -186,7 +186,16 @@ public sealed class GenerateCommandParserTests
                 .Single(source => source.GetProperty("tags")[0].GetString() == "ai").GetProperty("url").GetString(),
                 Is.EqualTo("https://rules.example.net/ai.srs"));
             Assert.That(resolved.RootElement.GetProperty("features").GetProperty("api").GetProperty("enabled").GetBoolean(), Is.True);
-            Assert.That(resolved.RootElement.GetProperty("dns").GetProperty("resolvers")[0].GetProperty("server").GetString(), Is.EqualTo("203.0.113.53"));
+            Assert.That(resolved.RootElement.GetProperty("dns").GetProperty("resolvers").GetProperty("domestic_primary").GetProperty("server").GetString(), Is.EqualTo("203.0.113.53"));
+            var shownLinux = await RunCliAsync(["profile", "show", "--resolved", "--platform", "Linux", "--profile=" + path], environment);
+            Assert.That(shownLinux.ExitCode, Is.Zero, shownLinux.Error);
+            using var resolvedLinux = JsonDocument.Parse(shownLinux.Output);
+            Assert.Multiple(() =>
+            {
+                Assert.That(resolvedLinux.RootElement.TryGetProperty("platforms", out _), Is.False);
+                Assert.That(resolvedLinux.RootElement.GetProperty("route").GetProperty("tun").GetProperty("multi_queue").GetBoolean(), Is.True);
+                Assert.That(resolvedLinux.RootElement.GetProperty("features").GetProperty("api").GetProperty("enabled").GetBoolean(), Is.True);
+            });
             string input = Directory.CreateDirectory(Path.Combine(directory, "input")).FullName;
             string output = Path.Combine(directory, "output");
             await File.WriteAllTextAsync(Path.Combine(input, "tw.yaml"), ProfileConfigurationTests.Yaml("TW01", "TW02"));
@@ -223,7 +232,7 @@ public sealed class GenerateCommandParserTests
             Assert.That(rejected.ExitCode, Is.EqualTo(GenerateCommandRunner.FailureExitCode));
             Assert.That(rejected.Error, Does.Contain("未知字段"));
             foreach (string file in files) Assert.That(await File.ReadAllBytesAsync(file), Is.EqualTo(before[file]));
-            await File.WriteAllTextAsync(path, """{"dns":{"resolvers":{"replace":[{"id":"alidns","server":"dns.example.net","server_name":"dns.example.net"}]}}}""");
+            await File.WriteAllTextAsync(path, """{"dns":{"resolvers":{"domestic_primary":{"server":"dns.example.net","server_name":"dns.example.net"}}}}""");
             rejected = await RunCliAsync(arguments, environment);
             Assert.That(rejected.ExitCode, Is.EqualTo(GenerateCommandRunner.FailureExitCode));
             Assert.That(rejected.Error, Does.Contain("resolvers.server"));
@@ -358,7 +367,8 @@ public sealed class GenerateCommandParserTests
         yield return new TestCaseData(new[] { "generate", "--profile=a", "--profile=b" }, "参数不能重复: --profile");
         yield return new TestCaseData(new[] { "profile", "show" }, "profile show 需要 --resolved。");
         yield return new TestCaseData(new[] { "profile", "show", "--resolved=true" }, "参数不接受值: --resolved");
-        yield return new TestCaseData(new[] { "profile", "show", "--resolved", "--platform=all" }, "未知参数: --platform=all");
+        yield return new TestCaseData(new[] { "profile", "show", "--resolved", "--platform=macOS" }, "不支持的平台: macOS");
+        yield return new TestCaseData(new[] { "profile", "show", "--resolved", "--input-dir=inputs" }, "未知参数: --input-dir=inputs");
         yield return new TestCaseData(new[] { "profile", "show", "--resolved", "--resolved" }, "参数不能重复: --resolved");
         yield return new TestCaseData(
             Array.Empty<string>(),

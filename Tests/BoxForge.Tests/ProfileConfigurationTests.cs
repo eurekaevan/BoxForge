@@ -22,7 +22,7 @@ public sealed class ProfileConfigurationTests
     public void TearDown() => Directory.Delete(directory, recursive: true);
 
     [TestCase("{}")]
-    [TestCase("{\"features\":{},\"dns\":{},\"route\":{},\"tuning\":{},\"privacy\":{},\"platforms\":{}}")]
+    [TestCase("{\"log\":{},\"features\":{},\"dns\":{},\"route\":{},\"tuning\":{},\"privacy\":{},\"platforms\":{}}")]
     [TestCase("{\"route\":{\"regions\":{\"append\":[],\"remove\":[]}}}")]
     public void EmptyOperationsPreserveDefaults(string fields)
     {
@@ -79,7 +79,7 @@ public sealed class ProfileConfigurationTests
             JsonElement dns = root.GetProperty("dns");
             Assert.Multiple(() =>
             {
-                Assert.That(profile.Resolve(platform).Settings.AddressFamily, Is.EqualTo(AddressFamilyPolicy.DualStack));
+                Assert.That(profile.Resolve(platform).Dns.AddressFamily, Is.EqualTo(AddressFamilyPolicy.DualStack));
                 Assert.That(dns.TryGetProperty("strategy", out _), Is.False);
                 Assert.That(dns.GetProperty("rules")[0].GetProperty("server").GetString(), Is.EqualTo("dns-tailscale"));
                 Assert.That(root.GetProperty("route").GetProperty("rules").EnumerateArray()
@@ -109,7 +109,7 @@ public sealed class ProfileConfigurationTests
             Assert.That(ordinaryJson.RootElement.GetProperty("dns").GetProperty("strategy").GetString(), Is.EqualTo("ipv4_only"));
             Assert.That(ordinaryJson.RootElement.GetProperty("dns").GetProperty("rules")[0]
                 .GetProperty("query_type")[0].GetString(), Is.EqualTo("AAAA"));
-            Assert.That(BoxForgeProfile.Default.Resolve(platform).Settings.AddressFamily, Is.EqualTo(AddressFamilyPolicy.Ipv4Only));
+            Assert.That(BoxForgeProfile.Default.Resolve(platform).Dns.AddressFamily, Is.EqualTo(AddressFamilyPolicy.Ipv4Only));
         });
     }
 
@@ -170,7 +170,7 @@ public sealed class ProfileConfigurationTests
         {
             Assert.That(profile.Resolve(TargetPlatform.Linux).Tuning.ConnectTimeout, Is.EqualTo("9s"));
             Assert.That(resolved.Platform, Is.EqualTo(TargetPlatform.Linux));
-            Assert.That(resolved.Settings.ConnectTimeout, Is.EqualTo("13s"));
+            Assert.That(resolved.Tuning.ConnectTimeout, Is.EqualTo("13s"));
             Assert.That(resolved.ToResolvedJson(), Is.EqualTo(resolvedSnapshot));
         });
     }
@@ -234,19 +234,19 @@ public sealed class ProfileConfigurationTests
     {
         var profile = Load("""
             {"platforms":{"Linux":{
-                "route":{"strict_route":null,"auto_redirect":null,"multi_queue":null},
+                "route":{"tun":{"strict_route":null,"auto_redirect":null,"multi_queue":null}},
                 "tuning":{"tcp_keep_alive":null,"tcp_keep_alive_interval":null}}}}
             """);
         var effective = profile.Resolve(TargetPlatform.Linux);
         Assert.Multiple(() =>
         {
-            Assert.That(effective.Settings.StrictRoute, Is.Null);
-            Assert.That(effective.Settings.AutoRedirect, Is.Null);
-            Assert.That(effective.Settings.MultiQueue, Is.Null);
+            Assert.That(effective.Route.Tun.StrictRoute, Is.Null);
+            Assert.That(effective.Route.Tun.AutoRedirect, Is.Null);
+            Assert.That(effective.Route.Tun.MultiQueue, Is.Null);
             Assert.That(effective.Tuning.TcpKeepAlive, Is.Null);
             Assert.That(effective.Tuning.TcpKeepAliveInterval, Is.Null);
-            Assert.That(profile.Resolve(TargetPlatform.Windows).Settings.StrictRoute, Is.True);
-            Assert.That(BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Settings.MultiQueue, Is.True);
+            Assert.That(profile.Resolve(TargetPlatform.Windows).Route.Tun.StrictRoute, Is.True);
+            Assert.That(BoxForgeProfile.Default.Resolve(TargetPlatform.Linux).Route.Tun.MultiQueue, Is.True);
         });
         using var document = await Generate(profile, TargetPlatform.Linux, Yaml("US01"));
         JsonElement tun = document.RootElement.GetProperty("inbounds")[0];
@@ -261,19 +261,36 @@ public sealed class ProfileConfigurationTests
     }
 
     [Test]
-    public void FileAndUnifiedHostValuesPrecedePlatformOverrides()
+    public void SourceMajorLayeringAppliesRootThenPlatformPerSource()
     {
         string path = Path.Combine(directory, "profile.json");
         File.WriteAllText(path, """
-            {"tuning":{"connect_timeout":"7s"},
+            {"tuning":{"connect_timeout":"7s","url_test_interval":"2m"},
+             "route":{"tun":{"multi_queue":false}},
              "platforms":{"Linux":{"tuning":{"connect_timeout":"9s"}}}}
             """);
-        using var provider = CreateProvider(path, new() { ["tuning:connect_timeout"] = "11s" });
+        using var provider = CreateProvider(path, new()
+        {
+            ["tuning:connect_timeout"] = "11s",
+            ["platforms:Windows:tuning:connect_timeout"] = "12s"
+        });
         var profile = provider.GetRequiredService<BoxForgeProfile>();
+        var request = JsonNode.Parse("""
+            {"tuning":{"connect_timeout":"13s"},
+             "platforms":{"Android":{"tuning":{"connect_timeout":"14s"}}}}
+            """)!.AsObject();
         Assert.Multiple(() =>
         {
-            Assert.That(profile.Resolve(TargetPlatform.Windows).Tuning.ConnectTimeout, Is.EqualTo("11s"));
-            Assert.That(profile.Resolve(TargetPlatform.Linux).Tuning.ConnectTimeout, Is.EqualTo("9s"));
+            // File root overrides built-in platform defaults (Linux multi_queue, Android url_test_interval).
+            Assert.That(profile.Resolve(TargetPlatform.Linux).Route.Tun.MultiQueue, Is.False);
+            Assert.That(profile.Resolve(TargetPlatform.Android).Tuning.UrlTestInterval, Is.EqualTo("2m"));
+            // Host env root overrides file platform layer; host env platform layer overrides host env root.
+            Assert.That(profile.Resolve(TargetPlatform.Linux).Tuning.ConnectTimeout, Is.EqualTo("11s"));
+            Assert.That(profile.Resolve(TargetPlatform.Android).Tuning.ConnectTimeout, Is.EqualTo("11s"));
+            Assert.That(profile.Resolve(TargetPlatform.Windows).Tuning.ConnectTimeout, Is.EqualTo("12s"));
+            // Request root overrides host env platform layer; request platform layer overrides request root.
+            Assert.That(profile.Resolve(TargetPlatform.Windows, request).Tuning.ConnectTimeout, Is.EqualTo("13s"));
+            Assert.That(profile.Resolve(TargetPlatform.Android, request).Tuning.ConnectTimeout, Is.EqualTo("14s"));
         });
     }
 
@@ -281,10 +298,10 @@ public sealed class ProfileConfigurationTests
     public void ArraysApplyReplaceAppendRemoveInFixedOrderAndCompareWholeValues()
     {
         var profile = Load("""
-            {"route":{"sniff_excluded_ports":{
-                "remove":[25],"append":[465],"replace":[25,587]}}}
+            {"route":{"sniff":{"excluded_ports":{
+                "remove":[25],"append":[465],"replace":[25,587]}}}}
             """);
-        Assert.That(Resolved(profile)["route"]!["sniff_excluded_ports"]!.AsArray().Select(value => value!.GetValue<int>()),
+        Assert.That(Resolved(profile)["route"]!["sniff"]!["excluded_ports"]!.AsArray().Select(value => value!.GetValue<int>()),
             Is.EqualTo(new[] { 587, 465 }));
         var item = JsonNode.Parse("""{"id":"tw","display_name":"TW","pattern":"taiwan"}""")!;
         var added = BoxForgeProfile.Default.ApplyOverrides(ArrayOperation("route", "regions", "append", item));
@@ -349,6 +366,25 @@ public sealed class ProfileConfigurationTests
                 .Where(rule => rule.GetProperty("action").GetString() == (section == "dns" ? "predefined" : "reject"))
                 .Any(rule => rule.TryGetProperty("domain_regex", out _) || rule.TryGetProperty("domain_suffix", out _)
                     || rule.TryGetProperty("domain", out _)), Is.False);
+    }
+
+    [TestCase("domain", "example.com")]
+    [TestCase("domain_suffix", "example.com")]
+    [TestCase("domain_wildcard", "*pcdn*.example.com")]
+    public void DomainBlocksRejectDuplicates(string field, string value)
+    {
+        var overlay = new JsonObject
+        {
+            ["route"] = new JsonObject
+            {
+                ["block"] = new JsonObject
+                {
+                    [field] = new JsonObject { ["replace"] = new JsonArray(value, value.ToUpperInvariant()) }
+                }
+            }
+        };
+        var error = Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.ApplyOverrides(overlay))!;
+        Assert.That(error.Diagnostics.Single().Path, Does.Contain("route.block." + field));
     }
 
     [TestCase("domain", "*.example.com")]
@@ -464,11 +500,21 @@ public sealed class ProfileConfigurationTests
     [TestCase("{\"replace\":[25],\"remove\":[25,25]}")]
     [TestCase("{\"replace\":[25],\"replace\":[465]}")]
     public void RejectsInvalidArrayOperations(string operation) => Assert.Throws<ProfileValidationException>(() =>
-        Load("{\"route\":{\"sniff_excluded_ports\":" + operation + "}}"));
+        Load("{\"route\":{\"sniff\":{\"excluded_ports\":" + operation + "}}}"));
 
+    [TestCase("{\"log\":{\"level\":\"Verbose\"}}")]
+    [TestCase("{\"log\":{\"level\":1}}")]
+    [TestCase("{\"log\":null}")]
     [TestCase("{\"features\":{\"tailscale\":{\"typo\":true}}}")]
+    [TestCase("{\"features\":{\"tailscale\":{\"accept_routes\":null}}}")]
+    [TestCase("{\"features\":{\"tailscale\":{\"on_demand\":\"yes\"}}}")]
     [TestCase("{\"features\":{\"api\":{\"port\":9090}}}")]
+    [TestCase("{\"features\":{\"api\":{\"listen_port\":0}}}")]
+    [TestCase("{\"features\":{\"api\":{\"listen_port\":65536}}}")]
     [TestCase("{\"dns\":{\"control_resolver\":\"cloudflare\"}}")]
+    [TestCase("{\"dns\":{\"control_resolver\":\"alidns\"}}")]
+    [TestCase("{\"dns\":{\"local_domain_suffixes\":{\"replace\":[\"*.lan\"]}}}")]
+    [TestCase("{\"dns\":{\"local_domain_suffixes\":{\"replace\":[\"lan\",\"LAN\"]}}}")]
     [TestCase("{\"privacy\":{\"enabled\":true}}")]
     [TestCase("{\"platforms\":{\"MacOS\":{}}}")]
     [TestCase("{\"platforms\":{\"linux\":{}}}")]
@@ -478,19 +524,19 @@ public sealed class ProfileConfigurationTests
     [TestCase("{\"features\":{\"tailscale\":{\"enabled\":null}}}")]
     [TestCase("{\"tuning\":{\"connect_timeout\":null}}")]
     [TestCase("{\"dns\":{\"address_family\":null}}")]
-    [TestCase("{\"route\":{\"sniff_timeout\":\"0s\"}}")]
+    [TestCase("{\"route\":{\"sniff\":{\"timeout\":\"0s\"}}}")]
     [TestCase("{\"dns\":{\"timeout\":\"-1s\"}}")]
     [TestCase("{\"tuning\":{\"url_test_idle_timeout\":\"forever\"}}")]
     [TestCase("{\"tuning\":{\"connect_timeout\":\"1w\"}}")]
     [TestCase("{\"tuning\":{\"tcp_keep_alive\":\"0s\"}}")]
-    [TestCase("{\"route\":{\"tun_addresses\":{\"replace\":[\"not-cidr\",\"fd00::1/126\"]}}}")]
-    [TestCase("{\"route\":{\"tun_addresses\":{\"replace\":[\"172.19.0.1/33\",\"fd00::1/126\"]}}}")]
-    [TestCase("{\"route\":{\"tun_addresses\":{\"replace\":[\"172.19.0.1/30\"]}}}")]
-    [TestCase("{\"route\":{\"tun_addresses\":{\"replace\":[\"fd00::1/126\"]}}}")]
-    [TestCase("{\"platforms\":{\"Windows\":{\"route\":{\"multi_queue\":true}}}}")]
-    [TestCase("{\"platforms\":{\"Android\":{\"route\":{\"multi_queue\":true}}}}")]
-    [TestCase("{\"route\":{\"auto_redirect\":true}}")]
-    [TestCase("{\"platforms\":{\"Windows\":{\"route\":{\"auto_redirect\":true}}}}")]
+    [TestCase("{\"route\":{\"tun\":{\"addresses\":{\"replace\":[\"not-cidr\",\"fd00::1/126\"]}}}}")]
+    [TestCase("{\"route\":{\"tun\":{\"addresses\":{\"replace\":[\"172.19.0.1/33\",\"fd00::1/126\"]}}}}")]
+    [TestCase("{\"route\":{\"tun\":{\"addresses\":{\"replace\":[\"172.19.0.1/30\"]}}}}")]
+    [TestCase("{\"route\":{\"tun\":{\"addresses\":{\"replace\":[\"fd00::1/126\"]}}}}")]
+    [TestCase("{\"platforms\":{\"Windows\":{\"route\":{\"tun\":{\"multi_queue\":true}}}}}")]
+    [TestCase("{\"platforms\":{\"Android\":{\"route\":{\"tun\":{\"multi_queue\":true}}}}}")]
+    [TestCase("{\"route\":{\"tun\":{\"auto_redirect\":true}}}")]
+    [TestCase("{\"platforms\":{\"Windows\":{\"route\":{\"tun\":{\"auto_redirect\":true}}}}}")]
     [TestCase("{\"tuning\":{\"url_test_url\":\"\"}}")]
     [TestCase("{\"tuning\":{\"url_test_url\":\"file:///tmp/probe\"}}")]
     [TestCase("{\"route\":{\"main_default_region\":\"missing\"}}")]
@@ -517,12 +563,34 @@ public sealed class ProfileConfigurationTests
     [TestCase("{\"tuning\":{\"url_test_tolerance\":-1}}")]
     [TestCase("{\"tuning\":{\"url_test_tolerance\":65536}}")]
     [TestCase("{\"platforms\":{\"Linux\":{\"tuning\":{\"url_test_tolerance\":65536}}}}")]
-    [TestCase("{\"route\":{\"sniff_excluded_ports\":{\"replace\":[0]}}}")]
-    [TestCase("{\"route\":{\"sniff_excluded_ports\":{\"replace\":[22,22]}}}")]
+    [TestCase("{\"route\":{\"sniff\":{\"excluded_ports\":{\"replace\":[0]}}}}")]
+    [TestCase("{\"route\":{\"sniff\":{\"excluded_ports\":{\"replace\":[22,22]}}}}")]
     public void RejectsInvalidLayeredSettings(string fields)
     {
         var overlay = JsonNode.Parse(fields)!.AsObject();
         Assert.Throws<ProfileValidationException>(() => Load(overlay.ToJsonString()));
+    }
+
+    [Test]
+    public async Task LocalDomainSuffixesAreConfigurableAndOmittedWhenEmpty()
+    {
+        Assert.That(BoxForgeProfile.Default.Dns.FakeIp.RealIpDomainSuffixes, Is.Empty);
+        var added = Load("""{"dns":{"local_domain_suffixes":{"append":["Corp.Example"]}}}""");
+        using var addedDoc = await Generate(added, TargetPlatform.Linux, Yaml("US01"));
+        var localRule = addedDoc.RootElement.GetProperty("dns").GetProperty("rules").EnumerateArray()
+            .Single(rule => rule.TryGetProperty("server", out var server) && server.GetString() == SingboxTags.LocalDns);
+        Assert.That(localRule.GetProperty("domain_suffix").EnumerateArray().Select(item => item.GetString()),
+            Does.Contain("corp.example"));
+
+        var cleared = Load("""{"dns":{"local_domain_suffixes":{"replace":[]}}}""");
+        using var clearedDoc = await Generate(cleared, TargetPlatform.Linux, Yaml("US01"));
+        Assert.Multiple(() =>
+        {
+            Assert.That(clearedDoc.RootElement.GetProperty("dns").GetProperty("servers").EnumerateArray()
+                .Any(server => server.GetProperty("tag").GetString() == SingboxTags.LocalDns), Is.False);
+            Assert.That(clearedDoc.RootElement.GetProperty("dns").GetProperty("rules").EnumerateArray()
+                .Any(rule => rule.TryGetProperty("server", out var server) && server.GetString() == SingboxTags.LocalDns), Is.False);
+        });
     }
 
     [Test]
@@ -536,8 +604,7 @@ public sealed class ProfileConfigurationTests
         var dns = profile.Resolve(TargetPlatform.Linux).Dns;
         Assert.Multiple(() =>
         {
-            Assert.That(profile.Resolve(TargetPlatform.Linux).Settings.DnsAddressMode,
-                Is.EqualTo(DnsAddressMode.FakeIp));
+            Assert.That(dns.AddressMode, Is.EqualTo(DnsAddressMode.FakeIp));
             Assert.That(dns.FakeIp.Inet4Range, Is.EqualTo("198.19.0.0/16"));
             Assert.That(dns.FakeIp.Inet6Range, Is.EqualTo("2001:2:0:1::/64"));
             Assert.That(dns.FakeIp.RealIpDomains, Is.EqualTo(new[] { "Example.COM" }));
@@ -564,7 +631,7 @@ public sealed class ProfileConfigurationTests
                 ["fakeip"] = fakeIp
             }
         }.ToJsonString());
-        Assert.That(profile.Resolve(TargetPlatform.Linux).Settings.DnsAddressMode,
+        Assert.That(profile.Resolve(TargetPlatform.Linux).Dns.AddressMode,
             Is.EqualTo(DnsAddressMode.FakeIp));
     }
 
@@ -575,7 +642,7 @@ public sealed class ProfileConfigurationTests
             {"dns":{"address_mode":"RealIp","fakeip":{
               "inet4_range":"172.19.0.0/30","inet6_range":"fd32:f937:4cd0:1::/126"}}}
             """);
-        Assert.That(profile.Resolve(TargetPlatform.Linux).Settings.DnsAddressMode,
+        Assert.That(profile.Resolve(TargetPlatform.Linux).Dns.AddressMode,
             Is.EqualTo(DnsAddressMode.RealIp));
     }
 
@@ -588,12 +655,12 @@ public sealed class ProfileConfigurationTests
             ? ["172.19.0.1/30", invalidAddress] : [invalidAddress, "fd32:f937:4cd0:1::1/126"];
         foreach (bool scoped in new[] { false, true })
         {
-            var route = JsonSerializer.SerializeToNode(new { route = new { tun_addresses = new { replace = addresses } } })!.AsObject();
+            var route = JsonSerializer.SerializeToNode(new { route = new { tun = new { addresses = new { replace = addresses } } } })!.AsObject();
             var overlay = scoped ? new JsonObject { ["platforms"] = new JsonObject { [platform.ToString()] = route } } : route;
             string prefix = scoped ? $"platforms:{platform}:" : string.Empty;
             var host = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
-                [$"{prefix}route:tun_addresses"] = JsonSerializer.Serialize(new { replace = addresses })
+                [$"{prefix}route:tun:addresses"] = JsonSerializer.Serialize(new { replace = addresses })
             }).Build();
             var errors = new[]
             {
@@ -604,10 +671,10 @@ public sealed class ProfileConfigurationTests
             };
             foreach (var error in errors)
             {
-                Assert.That(error.Diagnostics.Single().Path, Does.StartWith("profile.effective.").And.EndWith(".route.tun_addresses"));
+                Assert.That(error.Diagnostics.Single().Path, Does.StartWith("profile.effective.").And.EndWith(".route.tun.addresses"));
                 Assert.That(error.Message, Does.Contain("规范"));
             }
-            Assert.That(errors[2].Diagnostics.Single().Path, Is.EqualTo($"profile.effective.{platform}.route.tun_addresses"));
+            Assert.That(errors[2].Diagnostics.Single().Path, Is.EqualTo($"profile.effective.{platform}.route.tun.addresses"));
         }
     }
 
@@ -617,7 +684,7 @@ public sealed class ProfileConfigurationTests
     public async Task CanonicalTunPrefixesPreserveTheirAddressesDuringGeneration(string ipv4, string ipv6)
     {
         string[] addresses = [ipv4, ipv6];
-        var profile = Load(JsonSerializer.Serialize(new { route = new { tun_addresses = new { replace = addresses } } }));
+        var profile = Load(JsonSerializer.Serialize(new { route = new { tun = new { addresses = new { replace = addresses } } } }));
         foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
         {
             using var document = await Generate(profile, platform, Yaml("US01"));
@@ -626,15 +693,15 @@ public sealed class ProfileConfigurationTests
         }
     }
 
-    [TestCase("{\"route\":{\"auto_redirect\":true}}")]
-    [TestCase("{\"platforms\":{\"Windows\":{\"route\":{\"auto_redirect\":true}}}}")]
+    [TestCase("{\"route\":{\"tun\":{\"auto_redirect\":true}}}")]
+    [TestCase("{\"platforms\":{\"Windows\":{\"route\":{\"tun\":{\"auto_redirect\":true}}}}}")]
     public void WindowsAutoRedirectIsRejectedByStoredAndRequestOverrides(string fields)
     {
         var overlay = JsonNode.Parse(fields)!.AsObject();
         var stored = Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.ApplyOverrides(overlay))!;
         var request = Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.Resolve(TargetPlatform.Windows, overlay))!;
         foreach (var error in new[] { stored, request })
-            Assert.That(error.Diagnostics.Single().Path, Is.EqualTo("profile.effective.Windows.route.auto_redirect"));
+            Assert.That(error.Diagnostics.Single().Path, Is.EqualTo("profile.effective.Windows.route.tun.auto_redirect"));
     }
 
     [TestCase(1)]
@@ -690,11 +757,13 @@ public sealed class ProfileConfigurationTests
     [TestCase("route", "regions", "append", "[null]")]
     [TestCase("route", "services", "append", "[null]")]
     [TestCase("route", "rule_sets", "append", "[null]")]
-    [TestCase("dns", "resolvers", "replace", "[null]")]
-    [TestCase("route", "tun_addresses", "replace", "[null,\"fd00::1/126\"]")]
     public void ArrayNullElementsProduceProfileErrors(string section, string field, string operation, string items) =>
         Assert.Throws<ProfileValidationException>(() => Load("{\"" + section + "\":{\"" + field
             + "\":{\"" + operation + "\":" + items + "}}}"));
+
+    [Test]
+    public void NestedTunArrayNullElementsProduceProfileErrors() =>
+        Assert.Throws<ProfileValidationException>(() => Load("""{"route":{"tun":{"addresses":{"replace":[null,"fd00::1/126"]}}}}"""));
 
     [TestCase("route", "regions", "{}")]
     [TestCase("route", "regions", "{\"id\":\"tw\"}")]
@@ -705,9 +774,6 @@ public sealed class ProfileConfigurationTests
     [TestCase("route", "rule_sets", "{}")]
     [TestCase("route", "rule_sets", "{\"tags\":[\"netflix\"]}")]
     [TestCase("route", "rule_sets", "{\"tags\":[\"netflix\"],\"url\":\"https://rules.example.net/new.srs\"}")]
-    [TestCase("dns", "resolvers", "{}")]
-    [TestCase("dns", "resolvers", "{\"id\":\"custom\"}")]
-    [TestCase("dns", "resolvers", "{\"id\":\"custom\",\"server\":\"192.0.2.53\"}")]
     public void ArrayEntitiesMustBeComplete(string section, string field, string entity) => Assert.Throws<ProfileValidationException>(() =>
         Load("{\"" + section + "\":{\"" + field + "\":{\"append\":[" + entity + "]}}}"));
 
@@ -835,7 +901,6 @@ public sealed class ProfileConfigurationTests
 
     [TestCase("route", "regions", "us")]
     [TestCase("route", "services", "ai")]
-    [TestCase("dns", "resolvers", "alidns")]
     public void RejectsDuplicateEntityIds(string section, string field, string id) => Assert.Throws<ProfileValidationException>(() =>
         BoxForgeProfile.Default.ApplyOverrides(ArrayOperation(section, field, "append", Entity(section, field, id))));
 
@@ -1075,22 +1140,28 @@ public sealed class ProfileConfigurationTests
 
     private static IEnumerable<TestCaseData> ResolverCases()
     {
-        foreach (var (id, tag) in new[] { ("alidns", SingboxTags.DirectAliDns), ("alidns-secondary", SingboxTags.DirectAliDnsSecondary),
-                     ("cloudflare", SingboxTags.ProxyCloudflareDns), ("google", SingboxTags.ProxyGoogleDns) })
+        foreach (var (role, tag, serviceSuffix) in new[]
+                 {
+                     ("domestic_primary", SingboxTags.DirectAliDns, (string?)null),
+                     ("domestic_secondary", SingboxTags.DirectAliDnsSecondary, (string?)null),
+                     ("proxy_primary", SingboxTags.ProxyCloudflareDns, "cloudflare"),
+                     ("proxy_secondary", SingboxTags.ProxyGoogleDns, "google")
+                 })
             foreach (TargetPlatform platform in Enum.GetValues<TargetPlatform>())
-                yield return new TestCaseData(id, tag, platform);
+                yield return new TestCaseData(role, tag, serviceSuffix, platform);
     }
 
     [TestCaseSource(nameof(ResolverCases))]
-    public async Task CompleteResolverReplacementChangesDohTlsWithoutChangingClientRoutes(string id, string tag, TargetPlatform platform)
+    public async Task ResolverOverrideChangesDohTlsWithoutChangingClientRoutes(
+        string role, string tag, string? serviceSuffix, TargetPlatform platform)
     {
-        var profile = ReplaceEntity("dns", "resolvers", id, new JsonObject { ["server"] = "192.0.2.53", ["server_name"] = "dns.example.net" });
+        var profile = ReplaceResolver(role, new JsonObject { ["server"] = "192.0.2.53", ["server_name"] = "dns.example.net" });
         using var baseline = await Generate(BoxForgeProfile.Default, platform, Yaml("US01"));
         using var document = await Generate(profile, platform, Yaml("US01"));
         JsonElement root = document.RootElement;
         var affectedTags = new HashSet<string>(StringComparer.Ordinal) { tag };
-        if (id is "cloudflare" or "google")
-            affectedTags.UnionWith(BoxForgeProfile.Default.Services.Select(service => SingboxTags.ServiceDns(service.Id, id)));
+        if (serviceSuffix is not null)
+            affectedTags.UnionWith(BoxForgeProfile.Default.Services.Select(service => SingboxTags.ServiceDns(service.Id, serviceSuffix)));
         JsonElement[] servers = root.GetProperty("dns").GetProperty("servers").EnumerateArray()
             .Where(item => item.TryGetProperty("server", out _)).ToArray();
         Assert.Multiple(() =>
@@ -1113,22 +1184,21 @@ public sealed class ProfileConfigurationTests
         });
     }
 
-    [TestCase("id", "null")]
-    [TestCase("id", "123")]
-    [TestCase("id", "\"ALIDNS\"")]
-    [TestCase("id", "\"tencent\"")]
-    [TestCase("id", "\"quad9\"")]
-    [TestCase("server", "null")]
-    [TestCase("server", "123")]
-    [TestCase("server_name", "null")]
-    [TestCase("detour", "\"PROXY\"")]
-    [TestCase("insecure", "true")]
-    [TestCase("type", "\"udp\"")]
-    [TestCase("port", "53")]
-    [TestCase("path", "\"/resolve\"")]
-    [TestCase("primary", "\"google\"")]
-    public void ResolverOperationsRejectMalformedCompleteEntities(string field, string value) => Assert.Throws<ProfileValidationException>(() =>
-        ReplaceEntity("dns", "resolvers", "alidns", new JsonObject { [field] = JsonNode.Parse(value) }));
+    [TestCase("{\"dns\":{\"resolvers\":null}}")]
+    [TestCase("{\"dns\":{\"resolvers\":[]}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"alidns\":{\"server\":\"192.0.2.53\"}}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"tencent\":{\"server\":\"192.0.2.53\"}}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":null}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":{\"server\":null}}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":{\"server\":123}}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":{\"server_name\":null}}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":{\"detour\":\"PROXY\"}}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":{\"insecure\":true}}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":{\"type\":\"udp\"}}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":{\"port\":53}}}}")]
+    [TestCase("{\"dns\":{\"resolvers\":{\"domestic_primary\":{\"path\":\"/resolve\"}}}}")]
+    public void ResolverOperationsRejectMalformedEndpointsAndUnknownRoles(string json) =>
+        Assert.Throws<ProfileValidationException>(() => Load(json));
 
     [TestCase("")]
     [TestCase("dns.example.net")]
@@ -1146,7 +1216,7 @@ public sealed class ProfileConfigurationTests
     [TestCase("224.0.0.1")]
     [TestCase("255.255.255.255")]
     public void ResolverServersRequireCanonicalUnicastIpv4(string server) => Assert.Throws<ProfileValidationException>(() =>
-        ReplaceEntity("dns", "resolvers", "alidns", new JsonObject { ["server"] = server }));
+        ReplaceResolver("domestic_primary", new JsonObject { ["server"] = server }));
 
     [TestCase("")]
     [TestCase("192.0.2.53")]
@@ -1162,13 +1232,13 @@ public sealed class ProfileConfigurationTests
     [TestCase(" DNS.example.net")]
     [TestCase("解析.example.net")]
     public void ResolverTlsNamesRequireAsciiDnsNames(string name) => Assert.Throws<ProfileValidationException>(() =>
-        ReplaceEntity("dns", "resolvers", "alidns", new JsonObject { ["server_name"] = name }));
+        ReplaceResolver("domestic_primary", new JsonObject { ["server_name"] = name }));
 
     [Test]
     public void ResolverTlsNamesRejectOverlongLabelsAndHostnames()
     {
         foreach (string name in new[] { new string('a', 64) + ".example.net", string.Join('.', Enumerable.Repeat(new string('a', 63), 4)) })
-            Assert.Throws<ProfileValidationException>(() => ReplaceEntity("dns", "resolvers", "alidns", new JsonObject { ["server_name"] = name }));
+            Assert.Throws<ProfileValidationException>(() => ReplaceResolver("domestic_primary", new JsonObject { ["server_name"] = name }));
     }
 
     [TestCase("10.0.0.53", 63)]
@@ -1176,8 +1246,8 @@ public sealed class ProfileConfigurationTests
     public void ResolverValidationAllowsLanLoopbackAndMaximumDnsNameLengths(string server, int length)
     {
         string name = length == 63 ? new string('a', 63) : string.Join('.', new string('a', 63), new string('b', 63), new string('c', 63), new string('d', 61));
-        var profile = ReplaceEntity("dns", "resolvers", "alidns", new JsonObject { ["server"] = server, ["server_name"] = name });
-        JsonNode resolver = Resolved(profile)["dns"]!["resolvers"]!.AsArray().Single(item => item!["id"]!.GetValue<string>() == "alidns")!;
+        var profile = ReplaceResolver("domestic_primary", new JsonObject { ["server"] = server, ["server_name"] = name });
+        JsonNode resolver = Resolved(profile)["dns"]!["resolvers"]!["domestic_primary"]!;
         Assert.That(resolver["server_name"]!.GetValue<string>(), Has.Length.EqualTo(length));
     }
 
@@ -1193,7 +1263,7 @@ public sealed class ProfileConfigurationTests
                           "Windows":{"dns":{"selection_mode":"SequentialFallback"}}}}
             """);
         var patch = JsonNode.Parse("""
-            {"route":{"strict_route":false,"auto_redirect":false,"multi_queue":false},
+            {"route":{"tun":{"strict_route":false,"auto_redirect":false,"multi_queue":false}},
              "features":{"tailscale":{"taildrop_directory":"CustomTaildrop"}},
              "tuning":{"tcp_keep_alive":"7m","tcp_keep_alive_interval":"17s","url_test_interval":"7m"}}
             """)!;
@@ -1333,15 +1403,19 @@ public sealed class ProfileConfigurationTests
     [Test]
     public void ResolvedJsonIncludesCanonicalSectionsAndCompletePlatformSnapshots()
     {
-        var profile = Load("""{"features":{"api":{"enabled":true}},"tuning":{"connect_timeout":"9s"}}""");
+        var profile = Load("""{"log":{"level":"Info"},"features":{"api":{"enabled":true}},"tuning":{"connect_timeout":"9s"}}""");
         var root = Resolved(profile);
-        Assert.That(root.Select(property => property.Key), Is.EquivalentTo(new[] { "features", "dns", "route", "tuning", "privacy", "platforms" }));
+        Assert.That(root.Select(property => property.Key), Is.EquivalentTo(new[] { "log", "features", "dns", "route", "tuning", "privacy", "platforms" }));
         Assert.That(root.ContainsKey("version"), Is.False);
         foreach (var platform in Enum.GetValues<TargetPlatform>())
         {
             var resolved = root["platforms"]![platform.ToString()]!.AsObject();
-            Assert.That(resolved.Select(property => property.Key), Is.EquivalentTo(new[] { "features", "dns", "route", "tuning", "privacy" }));
+            Assert.That(resolved.Select(property => property.Key), Is.EquivalentTo(new[] { "log", "features", "dns", "route", "tuning", "privacy" }));
+            Assert.That(resolved["log"]!["level"]!.GetValue<string>(), Is.EqualTo("Info"));
             Assert.That(resolved["features"]!["api"]!["enabled"]!.GetValue<bool>(), Is.True);
+            var direct = Resolved(profile.Resolve(platform));
+            Assert.That(direct.ContainsKey("platforms"), Is.False);
+            Assert.That(JsonNode.DeepEquals(direct, resolved), Is.True);
         }
     }
 
@@ -1384,7 +1458,7 @@ public sealed class ProfileConfigurationTests
         var profile = Load("""
             {"route":{"regions":{"patch":[{"id":"jp","display_name":"Japan custom"}]},
                       "rule_sets":{"patch":[{"tag":"games","url":"https://rules.example.net/{tag}.srs"}]}},
-             "dns":{"resolvers":{"patch":[{"id":"alidns","server":"223.6.6.6"}]}}}
+             "dns":{"resolvers":{"domestic_primary":{"server":"223.6.6.6"}}}}
             """);
         var before = Resolved(original);
         var after = Resolved(profile);
@@ -1393,10 +1467,8 @@ public sealed class ProfileConfigurationTests
             Assert.That(profile.Resolve(TargetPlatform.Linux).Regions.Select(region => region.Id), Is.EqualTo(original.Resolve(TargetPlatform.Linux).Regions.Select(region => region.Id)));
             Assert.That(profile.Resolve(TargetPlatform.Linux).Regions.Select(region => region.Pattern.ToString()),
                 Is.EqualTo(original.Resolve(TargetPlatform.Linux).Regions.Select(region => region.Pattern.ToString())));
-            Assert.That(after["dns"]!["resolvers"]!.AsArray().Select(item => item!["id"]!.GetValue<string>()),
-                Is.EqualTo(before["dns"]!["resolvers"]!.AsArray().Select(item => item!["id"]!.GetValue<string>())));
-            Assert.That(after["dns"]!["resolvers"]![0]!["server_name"]!.GetValue<string>(),
-                Is.EqualTo(before["dns"]!["resolvers"]![0]!["server_name"]!.GetValue<string>()));
+            Assert.That(after["dns"]!["resolvers"]!["domestic_primary"]!["server_name"]!.GetValue<string>(),
+                Is.EqualTo(before["dns"]!["resolvers"]!["domestic_primary"]!["server_name"]!.GetValue<string>()));
             Assert.That(JsonNode.DeepEquals(after["route"]!["rule_sets"]![0]!["tags"], before["route"]!["rule_sets"]![0]!["tags"]), Is.True);
             Assert.That(after["route"]!["rule_sets"]![0]!.AsObject().ContainsKey("tag"), Is.False);
             Assert.That(after["route"]!["rule_sets"]![0]!["url"]!.GetValue<string>(), Is.EqualTo("https://rules.example.net/{tag}.srs"));
@@ -1445,7 +1517,10 @@ public sealed class ProfileConfigurationTests
             ["replace"] = new JsonArray(ai.DeepClone(), google.DeepClone())
         };
         var profile = BoxForgeProfile.Default.ApplyOverrides(new JsonObject
-        { ["route"] = new JsonObject { ["services"] = operations } });
+        {
+            ["route"] = new JsonObject { ["services"] = operations },
+            ["privacy"] = new JsonObject { ["stun_allow"] = new JsonObject { ["proxy_group"] = null } }
+        });
         Assert.Multiple(() =>
         {
             Assert.That(profile.Services.Select(service => service.Id), Is.EqualTo(new[] { "ai", "inserted", "second-insert", "google" }));
@@ -1587,7 +1662,7 @@ public sealed class ProfileConfigurationTests
     [TestCase("remove_by_key")]
     [TestCase("insert_before")]
     public void PrimitiveArraysRejectKeyedOperationsEvenWhenEmpty(string operation) => Assert.Throws<ProfileValidationException>(() =>
-        Load("{\"route\":{\"sniff_excluded_ports\":{\"" + operation + "\":[]}}}"));
+        Load("{\"route\":{\"sniff\":{\"excluded_ports\":{\"" + operation + "\":[]}}}}"));
 
     [Test]
     public void AmbiguousKeyedRemovalRejectsInsteadOfRemovingEveryMatch()
@@ -1653,39 +1728,57 @@ public sealed class ProfileConfigurationTests
     }
 
     [Test]
-    public void ProfileDiagnosticsDistinguishFilesHostAndStoredPlatformLayers()
+    public void ProfileDiagnosticsDistinguishFilesHostAndSubsequentOverlays()
     {
         const string invalidBoolean = "{\"features\":{\"api\":{\"enabled\":\"sensitive-value\"}}}";
         var file = Assert.Throws<ProfileValidationException>(() => Load(invalidBoolean))!;
         var host = Assert.Throws<ProfileValidationException>(() => ProfileConfiguration.ResolveProfile(
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             { ["features:api:enabled"] = "sensitive-value" }).Build()))!;
-        var document = BoxForgeProfile.Default.ApplyOverrides(JsonNode.Parse("""
+        // Under source-major layering, a later overlay removing a service succeeds even after an earlier platform patch.
+        var patched = BoxForgeProfile.Default.ApplyOverrides(JsonNode.Parse("""
             {"platforms":{"Linux":{"route":{"services":{"patch":[{"id":"ai","default_region":"jp"}]}}}}}
             """)!.AsObject());
-        var layer = Assert.Throws<ProfileValidationException>(() => document.ApplyOverrides(JsonNode.Parse("""
+        var removedLater = patched.ApplyOverrides(JsonNode.Parse("""
             {"route":{"services":{"remove_by_key":[{"id":"ai"}]}}}
+            """)!.AsObject());
+        Assert.That(removedLater.Resolve(TargetPlatform.Linux).Services.Any(s => s.Id == "ai"), Is.False);
+        // Conversely, removing on Linux first causes a subsequent overlay patching ai across platforms to fail at overlay path.
+        var removedOnLinux = BoxForgeProfile.Default.ApplyOverrides(JsonNode.Parse("""
+            {"platforms":{"Linux":{"route":{"services":{"remove_by_key":[{"id":"ai"}]}}}}}
+            """)!.AsObject());
+        var layer = Assert.Throws<ProfileValidationException>(() => removedOnLinux.ApplyOverrides(JsonNode.Parse("""
+            {"route":{"services":{"patch":[{"id":"ai","default_region":"jp"}]}}}
             """)!.AsObject()))!;
         Assert.Multiple(() =>
         {
             Assert.That(file.Diagnostics[0].Path, Is.EqualTo("profile.file.features.api.enabled"));
             Assert.That(host.Diagnostics[0].Path, Is.EqualTo("profile.host.features.api.enabled"));
-            Assert.That(layer.Diagnostics[0].Path, Is.EqualTo("profile.platform_layers[1].Linux.route.services.patch[0]"));
+            Assert.That(layer.Diagnostics[0].Path, Is.EqualTo("profile.overlay.route.services.patch[0]"));
             Assert.That(JsonSerializer.Serialize(file.Diagnostics.Concat(host.Diagnostics).Concat(layer.Diagnostics)), Does.Not.Contain("sensitive"));
         });
     }
 
     [Test]
-    public void EffectiveProfileSemanticDiagnosticsUseSectionAndArrayIndex()
+    public void EffectiveProfileSemanticDiagnosticsUseSectionAndRolePath()
     {
         var error = Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.Resolve(TargetPlatform.Linux,
             JsonNode.Parse("""
-                {"dns":{"resolvers":{"patch":[{"id":"cloudflare","server":"sensitive-address"}]}}}
+                {"dns":{"resolvers":{"proxy_primary":{"server":"sensitive-address"}}}}
                 """)!.AsObject()))!;
-        Assert.That(error.Diagnostics[0].Path, Is.EqualTo("profile.effective.Linux.dns.resolvers[2].server"));
+        Assert.That(error.Diagnostics[0].Path, Is.EqualTo("profile.effective.Linux.dns.resolvers.proxy_primary.server"));
         Assert.That(JsonSerializer.Serialize(error.Diagnostics), Does.Not.Contain("sensitive-address"));
         Assert.That(error, Is.Not.InstanceOf<FormatException>());
     }
+
+    private static BoxForgeProfile ReplaceResolver(string role, JsonObject patch) =>
+        BoxForgeProfile.Default.ApplyOverrides(new JsonObject
+        {
+            ["dns"] = new JsonObject
+            {
+                ["resolvers"] = new JsonObject { [role] = (JsonObject)patch.DeepClone() }
+            }
+        });
 
     private static JsonObject Resolved(ResolvedProfile profile) => JsonNode.Parse(profile.ToResolvedJson())!.AsObject();
 
