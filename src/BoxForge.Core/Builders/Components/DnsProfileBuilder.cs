@@ -18,15 +18,17 @@ internal static class DnsProfileBuilder
             CreateResolver(SingboxTags.ProxyGoogleDns, endpoints.ProxySecondary, SingboxTags.MainProxyGroup)
         ];
         var pools = ImmutableArray.CreateBuilder<DnsResolverPoolPlan>();
-        foreach (var service in profile.Services.OrderByDescending(service => service.PrecedesDomesticRoutes))
+        var services = profile.Services.Where(service => service.HasDnsRules)
+            .OrderByDescending(service => service.PrecedesDomesticRoutes).ToArray();
+        foreach (var service in services)
         {
             string primary = SingboxTags.ServiceDns(service.Id, "cloudflare");
             string secondary = SingboxTags.ServiceDns(service.Id, "google");
             resolvers.Add(CreateResolver(primary, endpoints.ProxyPrimary, service.Name));
             resolvers.Add(CreateResolver(secondary, endpoints.ProxySecondary, service.Name));
-            pools.Add(new DnsResolverPoolPlan(DnsPoolKind.Service, service.RuleSets, primary, secondary, service.Id));
+            pools.Add(new DnsResolverPoolPlan(DnsPoolKind.Service, service.MatchRuleSets, primary, secondary, service.Id));
         }
-        pools.Insert(profile.Services.Count(service => service.PrecedesDomesticRoutes),
+        pools.Insert(services.Count(service => service.PrecedesDomesticRoutes),
             new DnsResolverPoolPlan(DnsPoolKind.Domestic, [RuleSetTags.Cn],
                 SingboxTags.DirectAliDns, SingboxTags.DirectAliDnsSecondary));
         pools.Add(new DnsResolverPoolPlan(DnsPoolKind.Global, default,

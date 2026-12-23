@@ -31,7 +31,7 @@ BoxForge.Tests  ──→ BoxForge.Cli, BoxForge.Core
 5. 按 Android、Linux、Windows 顺序，`ConfigurationPlanner` 将节点绑定到该平台的
    `ResolvedProfile`，检查保留名称并确定完整策略计划；`SingboxConfigBuilder.Build`
    集中校验完整计划，再发射为 inbound、endpoint、outbound、DNS、route 和 experimental 配置。
-   每个平台的 `cache_id` 对请求配置名、平台小写标识和生成 DNS 模型的结构化 JSON 做 SHA-256，
+   每个平台的 `cache_id` 对请求配置名、平台小写标识、生成的 DNS 模型和服务内嵌域名规则集的结构化 JSON 做 SHA-256，
    不依赖节点内容；DNS 端点或策略变化会隔离旧持久缓存，命名空间内的选择器状态也随之隔离。
 6. `SingboxConfigValidator` 检查 BoxForge 自身约束，`ConfigSerializer` 生成
    JSON 并计算小写十六进制 SHA-256。只有全部平台成功才返回
@@ -73,11 +73,11 @@ profile 根分区为 `log`、`features`、`dns`、`route`、`tuning`、`privacy`
 
 `log` 保存日志级别，`features` 保存 Tailscale/API，`dns` 保存地址族、模式、本地域名后缀、超时、缓存和四角色 resolver，
 `route` 保存地区、服务、规则集来源、自定义阻断及 `sniff`/`tun` 子对象，`tuning` 保存连接及探测参数。
-`privacy.block_stun` 控制 STUN 嗅探及拒绝，`privacy.stun_allow` 指定例外及共享出口。所有生成模块使用该次转换的有效目标配置，
+`privacy.block_stun` 控制 STUN 嗅探及拒绝，`privacy.stun_allow` 指定例外及放行后的处理模式。所有生成模块使用该次转换的有效目标配置，
 不会重新读取环境变量或回退到静态平台默认值。
 
 数组路径覆盖使用显式操作，固定顺序为 `replace`、`append`、`remove`、`patch`、`set`、
-`remove_by_key`、`insert_before`。`remove` 按原始完整 JSON 值匹配；按键操作必须唯一定位现有项，
+`remove_by_key`、`insert_before`。完整对象在覆盖快照中补齐缺省字段，`remove` 按完整 JSON 值匹配；按键操作必须唯一定位现有项，
 `patch`/`set` 保留位置。Schema 同时校验部分修改与完整实体，未选中平台的操作也需通过结构校验。
 没有按 ID/tag 隐式合并或批量来源自动拆组，具体格式见[数组操作](configuration.md#数组操作)。
 规则源 URL 模板展开与更新时长归一化在路由规划时进行；profile 快照和后续叠加
@@ -216,7 +216,7 @@ DNS 规划产生中立的 `DnsPlan`：`DnsHttpsResolverPlan` 记录解析器地�
 连接出口，不可变、有序的 `Pools` 是解析策略的唯一表示；每个 `DnsResolverPoolPlan`
 显式保存池类型、服务 ID、规则集范围和主备解析器引用，不保存展开后的规则。
 `AddressFamily`、`SelectionMode` 和 Tailscale 开关决定全局守卫及解析算法。
-每个服务的主备解析器均经该服务选择组连接；池顺序与业务路由一致，为优先服务 → domestic → 普通服务 → global，
+纯进程服务不创建解析池。其他服务的主备解析器均经该服务选择组连接；池顺序与业务路由一致，为优先服务 → domestic → 普通服务 → global，
 各服务阶段保留列表顺序；无服务时只保留 domestic/global。DNS 仅按 `cn` 域名判断国内，
 无法在查询前确定 `cnip` 目标的 IP 归属，因此不保证查询与业务出口总相同。
 
@@ -241,14 +241,15 @@ evaluate 和终止 SERVFAIL 保留范围条件，地址正响应竞速的 IP 条
 
 `RouteProfileBuilder.Plan` 产生声明式 `RoutePlan`，保存地址族、Tailscale 开关、
 sniff 超时及排除端口、规则源、最终出口和控制面绑定。
-`ServiceRoutePlan` 明确保存服务 ID、规则集范围、出口及是否优先于国内路由；
+`ServiceRoutePlan` 明确保存服务 ID、进程名、规则集范围、出口及是否优先于国内路由；
 服务声明按优先服务和普通服务分组并保持各组原有顺序，不保存展开后的路由规则。
 `precedes_domestic_routes` 默认 `true`，所有内置服务均为优先服务；显式 `false` 才进入国内路由之后的普通服务阶段。
 计划只使用 IR 类型，不引用 profile DTO 或 sing-box 模型；校验声明值、规则源引用、
 服务身份和出口唯一性及服务分组顺序。DNS 池直接与服务声明比对身份、范围、顺序和出口。
 
 `SingboxRouteEmitter` 是唯一路由展开入口，固定生成 DNS 劫持、仅 `Ipv4Only` 的单道 IPv6 守卫、
-Tailscale、私网直连、sniff、STUN/广告阻断、优先服务、国内直连及普通服务；TCP、UDP 的所有端口使用相同服务优先级。
+Tailscale、sniff、STUN 与域名阻断、白名单指定出口、私网直连、优先服务、国内直连及普通服务。
+两个服务阶段各自先匹配进程，再匹配规则集；TCP、UDP 的所有端口使用相同服务优先级。
 直连统一生成 `DIRECT` 路由，不生成额外的 L3 转发层。
 `auto_redirect` 仅影响 TUN 的内核重定向实现；Windows 拒绝 `auto_redirect: true`，
 Android 启用时需 root 服务或 root shell，普通 VPN 客户端不支持。

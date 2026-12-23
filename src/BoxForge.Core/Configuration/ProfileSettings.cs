@@ -44,7 +44,6 @@ public sealed record PrivacyProfile(bool BlockStun, StunAllowProfile StunAllow);
 
 public sealed record StunAllowProfile(
     StunAllowOutbound Outbound,
-    string? ProxyGroup,
     ImmutableArray<string> Domain,
     ImmutableArray<string> DomainSuffix,
     ImmutableArray<string> IpCidr,
@@ -125,8 +124,16 @@ public sealed record ServiceDefinition(
     string Id,
     string Name,
     string? DefaultRegion,
-    ImmutableArray<string> RuleSets,
-    bool PrecedesDomesticRoutes = true);
+    ImmutableArray<string> RuleSets = default,
+    bool PrecedesDomesticRoutes = true)
+{
+    public ImmutableArray<string> RuleSets { get; init; } = RuleSets.IsDefault ? [] : RuleSets;
+    public ImmutableArray<string> Domain { get; init; } = [];
+    public ImmutableArray<string> ProcessName { get; init; } = [];
+    internal bool HasDnsRules => !RuleSets.IsEmpty || !Domain.IsEmpty;
+    internal string DomainTag => $"service-{Id}-domains";
+    internal ImmutableArray<string> MatchRuleSets => Domain.IsEmpty ? RuleSets : RuleSets.Add(DomainTag);
+}
 
 public sealed record RegionDefinition(
     string Id,

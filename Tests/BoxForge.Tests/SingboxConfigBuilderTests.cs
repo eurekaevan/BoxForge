@@ -178,7 +178,7 @@ public sealed class SingboxConfigBuilderTests
     [TestCase("dns_block_rule_set", "IR005", "plan.dns.blocked_rule_set")]
     [TestCase("dns_pool_scope", "IR005", "plan.dns.pools[0].rule_sets[0]")]
     [TestCase("service_selector", "IR003", "service_rule")]
-    [TestCase("service_priority", "IR011", "plan.dns.pools[4]")]
+    [TestCase("service_priority", "IR011", "plan.dns.pools[5]")]
     [TestCase("route_final", "IR003", "plan.route.final_outbound")]
     [TestCase("stun_proxy", "IR003", "plan.route.stun.proxy_outbound")]
     [TestCase("resolver", "IR006", "plan.http_clients[0].resolver")]
@@ -705,10 +705,11 @@ public sealed class SingboxConfigBuilderTests
             Assert.That(json, Does.Not.Contain("anti-ad"));
             Assert.That(json, Does.Not.Contain("anti-ad.net"));
             Assert.That(json, Does.Not.Contain("adguard-dns"));
-            Assert.That(serializedRuleSets.GetArrayLength(), Is.EqualTo(6));
+            Assert.That(serializedRuleSets.GetArrayLength(), Is.EqualTo(10));
+            Assert.That(serializedRuleSets.EnumerateArray().Count(item => item.GetProperty("type").GetString() == "remote"), Is.EqualTo(9));
             Assert.That(serializedDustinWinTags.ValueKind, Is.EqualTo(JsonValueKind.Array));
             Assert.That(serializedDustinWinTags.EnumerateArray().Select(tag => tag.GetString()),
-                Is.EqualTo(new[] { "games", RuleSetTags.Cn, RuleSetTags.CnIp }));
+                Is.EqualTo(new[] { "games", "media", RuleSetTags.Cn, RuleSetTags.CnIp }));
             Assert.That(
                 serializedRuleSets[0].GetProperty("url").GetString(),
                 Is.EqualTo("https://github.com/DustinWin/ruleset_geodata/releases/download/sing-box-ruleset/{tag}.srs"));
@@ -954,6 +955,29 @@ public sealed class SingboxConfigBuilderTests
             Assert.That(resolvers.Select(server => server.Tag), Is.EquivalentTo(new[] { "dns-service-github-cloudflare", "dns-service-github-google" }));
             Assert.That(resolvers.Select(server => server.Detour), Is.All.EqualTo(github.Tag));
         });
+    }
+
+    [Test]
+    public void PremiumPrefersUsAndFollowsGoogleAndSpotifyInRoutingAndDns()
+    {
+        var node = CreateProxy("ISP 01", "isp.example.com");
+        var native = CreateProxy("US Native", "native.example.com");
+        var config = PlanAndBuild(new NodeCatalog([native, node], [native.Name, node.Name]), CreateProfile(TargetPlatform.Linux), new string('d', 64));
+        var group = config.Outbounds.OfType<SelectorOutbound>().Single(o => o.Tag == "🌐 PREMIUM");
+        Assert.That(group.Default, Is.EqualTo(native.Name));
+        string[] tags = ["media", "social", "reddit", "discord"];
+        var route = config.Route.Rules.Single(r => r.Outbound == group.Tag);
+        Assert.That(route.RuleSet, Is.EqualTo(tags));
+        var dns = config.Dns.Rules;
+        int first = dns.FindIndex(rule => rule.RuleSet?.Contains("media") == true);
+        Assert.That(dns[first].RuleSet, Is.EqualTo(tags));
+        foreach (var tag in new[] { "ai", "google", "spotify" })
+        {
+            Assert.That(dns.FindIndex(rule => rule.RuleSet?.Contains(tag) == true), Is.InRange(0, first - 1));
+            Assert.That(config.Route.Rules.FindIndex(rule => rule.RuleSet?.Contains(tag) == true),
+                Is.InRange(0, config.Route.Rules.IndexOf(route) - 1));
+        }
+        Assert.That(first, Is.LessThan(dns.FindIndex(rule => rule.RuleSet?.Contains("cn") == true)));
     }
 
     [Test]

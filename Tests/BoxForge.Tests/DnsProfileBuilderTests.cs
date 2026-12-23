@@ -79,7 +79,7 @@ public sealed class DnsProfileBuilderTests
             string suffix = "-a";
             Assert.That(evaluations.Select(rule => rule.Tag),
                 Is.EqualTo(scopes.Select(scope => $"response-{scope.Name}-primary{suffix}")));
-            Assert.That(evaluations[0].RuleSet, Is.EqualTo(profile.Services.First().RuleSets));
+            Assert.That(evaluations[0].RuleSet, Is.EqualTo(new[] { "ai", "service-ai-domains" }));
             Assert.That(evaluations[^2].RuleSet, Is.EqualTo(new[] { RuleSetTags.Cn }));
             Assert.That(evaluations[^1].RuleSet, Is.Null);
             Assert.That(plan.Pools.Select(pool => pool.ServiceId),
@@ -211,7 +211,7 @@ public sealed class DnsProfileBuilderTests
             Assert.That(blocking.RuleSet, Is.EqualTo(new[] { RuleSetTags.Ads }));
             Assert.That(blocking.Rcode, Is.EqualTo(DnsResponseCode.NameError));
             Assert.That(serviceEvaluation.Action, Is.EqualTo(DnsRuleAction.Evaluate));
-            Assert.That(serviceEvaluation.RuleSet, Is.EqualTo(firstService.RuleSets));
+            Assert.That(serviceEvaluation.RuleSet, Is.EqualTo(new[] { "ai", "service-ai-domains" }));
             Assert.That(serviceEvaluation.Server, Is.EqualTo(resolverTag));
             Assert.That(serviceEvaluation.QueryType, Is.EqualTo(new[] { "A" }));
             Assert.That(plan.Resolvers.Single(resolver => resolver.Name == resolverTag).Detour,
@@ -626,9 +626,9 @@ public sealed class DnsProfileBuilderTests
                 Assert.That(primary.Server, Is.EqualTo(SingboxTags.ServiceDns(service.Id, "cloudflare")));
                 Assert.That(secondary.Server, Is.EqualTo(SingboxTags.ServiceDns(service.Id, "google")));
                 var serviceRoute = route.Rules.Single(rule => rule.Action == RouteRuleAction.Route
-                    && rule.RuleSet?.SequenceEqual(service.RuleSets) == true);
-                Assert.That(primary.RuleSet, Is.EqualTo(service.RuleSets));
-                Assert.That(secondary.RuleSet, Is.EqualTo(service.RuleSets));
+                    && rule.RuleSet?.SequenceEqual(ExpectedServiceTags(service)) == true);
+                Assert.That(primary.RuleSet, Is.EqualTo(ExpectedServiceTags(service)));
+                Assert.That(secondary.RuleSet, Is.EqualTo(ExpectedServiceTags(service)));
                 Assert.That(dns.Rules.IndexOf(primary), Is.GreaterThan(adsIndex).And.LessThan(domesticIndex));
                 Assert.That(plan.Resolvers.Single(resolver => resolver.Name == primary.Server).Detour,
                     Is.EqualTo(serviceRoute.Outbound).And.EqualTo(service.Name));
@@ -646,8 +646,7 @@ public sealed class DnsProfileBuilderTests
               {"id":"late","name":"Late service","default_region":"hk","rule_sets":["ai"],"precedes_domestic_routes":false},
               {"id":"first","name":"First service","default_region":"jp","rule_sets":["ai"],"precedes_domestic_routes":true},
               {"id":"second","name":"Second service","default_region":"us","rule_sets":["ai"],"precedes_domestic_routes":true}
-            ]}},
-             "privacy":{"stun_allow":{"proxy_group":null}}}
+            ]}}}
             """)!.AsObject());
         var plan = DnsProfileBuilder.Plan(profile.Resolve(TargetPlatform.Linux));
         var dns = SingboxDnsEmitter.Emit(plan);
@@ -711,7 +710,7 @@ public sealed class DnsProfileBuilderTests
             Assert.That(resolver.Detour, Is.EqualTo("Request AI"));
             Assert.That(resolver.Address, Is.EqualTo("1.0.0.1"));
             Assert.That(route.Rules.Single(rule => rule.Action == RouteRuleAction.Route
-                && rule.RuleSet?.SequenceEqual(["ai"]) == true).Outbound, Is.EqualTo(resolver.Detour));
+                && rule.RuleSet?.SequenceEqual(["ai", "service-ai-domains"]) == true).Outbound, Is.EqualTo(resolver.Detour));
             Assert.That(DnsProfileBuilder.Plan(profile.Resolve(TargetPlatform.Linux)).Resolvers.Single(resolver => resolver.Name == "dns-service-ai-cloudflare").Detour,
                 Is.EqualTo("Linux AI"));
             Assert.That(DnsProfileBuilder.Plan(profile.Resolve(TargetPlatform.Windows)).Resolvers.Single(resolver => resolver.Name == "dns-service-ai-cloudflare").Detour,
@@ -1197,15 +1196,18 @@ public sealed class DnsProfileBuilderTests
     private static int FindRuleSetIndex(List<DnsRule> rules, string ruleSet) =>
         rules.FindIndex(rule => rule.RuleSet?.Contains(ruleSet) == true);
 
+    private static IReadOnlyList<string> ExpectedServiceTags(ServiceDefinition service) =>
+        service.Domain.IsEmpty ? service.RuleSets : [.. service.RuleSets, $"service-{service.Id}-domains"];
+
     private static IEnumerable<(string Name, IReadOnlyList<string>? RuleSets, string PrimaryResolver, string SecondaryResolver)>
         ExpectedResolverScopes(ResolvedProfile profile)
     {
         foreach (var service in profile.Services.Where(service => service.PrecedesDomesticRoutes))
-            yield return ($"service-{service.Id}", service.RuleSets,
+            yield return ($"service-{service.Id}", ExpectedServiceTags(service),
                 SingboxTags.ServiceDns(service.Id, "cloudflare"), SingboxTags.ServiceDns(service.Id, "google"));
         yield return ("domestic", new[] { RuleSetTags.Cn }, SingboxTags.DirectAliDns, SingboxTags.DirectAliDnsSecondary);
         foreach (var service in profile.Services.Where(service => !service.PrecedesDomesticRoutes))
-            yield return ($"service-{service.Id}", service.RuleSets,
+            yield return ($"service-{service.Id}", ExpectedServiceTags(service),
                 SingboxTags.ServiceDns(service.Id, "cloudflare"), SingboxTags.ServiceDns(service.Id, "google"));
         yield return ("global", null, SingboxTags.ProxyCloudflareDns, SingboxTags.ProxyGoogleDns);
     }

@@ -179,9 +179,9 @@ public sealed class GenerateCommandParserTests
             var shown = await RunCliAsync(["profile", "show", "--resolved", "--profile=" + path], environment);
             Assert.That(shown.ExitCode, Is.Zero, shown.Error);
             using var resolved = JsonDocument.Parse(shown.Output);
-            Assert.That(resolved.RootElement.GetProperty("route").GetProperty("regions")[4].GetProperty("id").GetString(), Is.EqualTo("tw"));
+            Assert.That(resolved.RootElement.GetProperty("route").GetProperty("regions").EnumerateArray().Last().GetProperty("id").GetString(), Is.EqualTo("tw"));
             Assert.That(resolved.RootElement.GetProperty("route").GetProperty("services")[0].GetProperty("default_region").GetString(), Is.EqualTo("tw"));
-            Assert.That(resolved.RootElement.GetProperty("route").GetProperty("services")[5].GetProperty("id").GetString(), Is.EqualTo("custom"));
+            Assert.That(resolved.RootElement.GetProperty("route").GetProperty("services").EnumerateArray().Last().GetProperty("id").GetString(), Is.EqualTo("custom"));
             Assert.That(resolved.RootElement.GetProperty("route").GetProperty("rule_sets").EnumerateArray()
                 .Single(source => source.GetProperty("tags")[0].GetString() == "ai").GetProperty("url").GetString(),
                 Is.EqualTo("https://rules.example.net/ai.srs"));

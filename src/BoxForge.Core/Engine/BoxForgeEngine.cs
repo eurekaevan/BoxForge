@@ -66,7 +66,9 @@ internal sealed class BoxForgeEngine(
                 {
                     request.Name,
                     Platform = platform.ToString().ToLowerInvariant(),
-                    config.Dns
+                    config.Dns,
+                    ServiceDomains = plan.Route.RuleSets.Where(source => !source.Domain.IsDefault)
+                        .Select(source => new { source.Tags, source.Domain })
                 }));
                 config = config with { Experimental = ExperimentalBuilder.Build(cacheId, plan.Dns.AddressMode) };
                 configValidator.Validate(config, profiles[platform].Dns.AddressFamily,

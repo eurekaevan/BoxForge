@@ -16,13 +16,18 @@ internal static class SingboxRouteEmitter
             DefaultHttpClient = plan.DefaultHttpClient,
             DefaultDomainResolver = SingboxResolverEmitter.Emit(plan.DefaultDomainResolver)
         };
-        route.RuleSet.AddRange(plan.RuleSets.Select(source => new SingboxRuleSet
+        route.RuleSet.AddRange(plan.RuleSets.Select(source => source.Domain.IsDefault ? new SingboxRuleSet
         {
             Tag = [.. source.Tags],
             Type = RuleSetType.Remote,
             Format = RuleSetFormat.Binary,
             Url = source.Url,
             UpdateInterval = source.UpdateInterval
+        } : new SingboxRuleSet
+        {
+            Tag = [.. source.Tags],
+            Type = RuleSetType.Inline,
+            Rules = [new RouteRule { Domain = [.. source.Domain] }]
         }));
         List<RouteRule> rules = route.Rules;
         // TUN handles DNS natively; retain an explicit port 53 fallback for TCP and UDP.
@@ -117,7 +122,10 @@ internal static class SingboxRouteEmitter
 
         void AddServices(bool priority)
         {
-            foreach (ServiceRoutePlan service in plan.Services.Where(service => service.PrecedesDomesticRoutes == priority))
+            var services = plan.Services.Where(service => service.PrecedesDomesticRoutes == priority);
+            foreach (var service in services.Where(service => !service.ProcessName.IsEmpty))
+                rules.Add(new RouteRule { ProcessName = [.. service.ProcessName], Action = RouteRuleAction.Route, Outbound = service.Outbound });
+            foreach (var service in services.Where(service => !service.RuleSets.IsEmpty))
                 rules.Add(new RouteRule { RuleSet = [.. service.RuleSets], Action = RouteRuleAction.Route, Outbound = service.Outbound });
         }
 

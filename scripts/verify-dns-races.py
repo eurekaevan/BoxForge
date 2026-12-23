@@ -240,14 +240,15 @@ async def main(core, generated):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
-        overlap_services = ("github", "spotify", "games")
+        overlap_services = ("github", "spotify", "games", "media", "social", "reddit", "discord")
         rule_sets = [{"type": "inline", "tag": tag,
                       "rules": [{"domain_suffix": [f"{tag}.test"]
-                                 + (["biliapi.net", "bilivideo.com", "bilivideo.cn", "szbdyd.com", "mountaintoys.cn"] if tag == "cn" else [])
+                                 + (["workos.com", "biliapi.net", "bilivideo.com", "bilivideo.cn", "szbdyd.com", "mountaintoys.cn"] if tag == "cn" else [])
                                  + (["overlap.test"] if tag in ("google", "cn") else [])
                                  + [f"{service}-overlap.test" for service in overlap_services
                                     if tag in (service, "cn")]}]}
                      for tag in ("ads", "ai", "google", *overlap_services, "cn")]
+        rule_sets.extend(item for item in generated["route"]["rule_set"] if item["type"] == "inline")
         config = {"log": {"level": "debug"}, "dns": dns,
                   "experimental": copy.deepcopy(generated["experimental"]),
                   "inbounds": [{"type": "direct", "tag": "dns-test", "listen": "127.0.0.1",
@@ -312,6 +313,17 @@ async def main(core, generated):
 
         await start_core("core.log")
         results.clear()
+        # A synthetic domestic suffix overlaps the exact AI domain, but not its subdomains.
+        for name in ("cdn.workos.com", "sub.cdn.workos.com"):
+            result = await query("service-domain-" + name, name)
+            assert (result["rcode"], result["answers"]) == (0, 1), result
+            used = {upstream for host, upstream in events if host == name}
+            if name == "sub.cdn.workos.com":
+                assert used and used <= {0, 1}, used
+            elif fakeip_mode:
+                assert not used and ipaddress.ip_address(result["ipv4"][0]) in ipaddress.ip_network(fakeip_servers[0]["inet4_range"])
+            else:
+                assert used and used <= {2, 3}, used
         blocked_names = [
             "foo-pcdn-bar.biliapi.net", "pcdn.biliapi.net", "PCDN.BILIAPI.NET",
             "nested.foo-pcdn.biliapi.net", "mcdn.bilivideo.com", "a.mcdn.bilivideo.com",

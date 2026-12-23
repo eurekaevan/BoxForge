@@ -46,9 +46,9 @@ Core 的 profile 错误使用 `ProfileValidationException`（直接继承 `Excep
 | `route.block.domain` | `[]` | — |
 | `route.block.domain_suffix` | `["mcdn.bilivideo.cn","mcdn.bilivideo.com","szbdyd.com","mountaintoys.cn"]` | — |
 | `route.block.domain_wildcard` | `["*pcdn*.biliapi.net"]` | — |
-| `route.regions` | 4 项（见内置 profile） | — |
-| `route.services` | 5 项（见内置 profile） | — |
-| `route.rule_sets` | 6 项（见内置 profile） | — |
+| `route.regions` | 5 项（见内置 profile） | — |
+| `route.services` | 6 项（见内置 profile） | Windows: `{"patch":[{"id":"games","process_name":{"append":["Warframe.x64.exe"]}}]}` |
+| `route.rule_sets` | 9 项（见内置 profile） | — |
 | `route.main_default_region` | `"us"` | — |
 | `route.sniff.timeout` | `"300ms"` | — |
 | `route.sniff.excluded_ports` | `[21,22,2525,3306,5900]` | — |
@@ -64,8 +64,7 @@ Core 的 profile 错误使用 `ProfileValidationException`（直接继承 `Excep
 | `tuning.url_test_tolerance` | `50` | — |
 | `tuning.url_test_idle_timeout` | `"30m"` | — |
 | `privacy.block_stun` | `true` | — |
-| `privacy.stun_allow.outbound` | `"Proxy"` | — |
-| `privacy.stun_allow.proxy_group` | `null` | Windows: `"games"` |
+| `privacy.stun_allow.outbound` | `"Proxy"` | Windows: `"Route"` |
 | `privacy.stun_allow.domain` | `[]` | — |
 | `privacy.stun_allow.domain_suffix` | `[]` | — |
 | `privacy.stun_allow.ip_cidr` | `[]` | — |
@@ -104,7 +103,7 @@ CLI 在宿主边界加载并校验独立的 `BOXFORGE_` 环境配置快照，直
 省略字段继承前值。未知键、重复 JSON 键、无效类型或悬空引用均拒绝。
 只有既有可空字段接受 `null`：`route.tun.strict_route`、`route.tun.auto_redirect`、
 `route.tun.multi_queue`、`tuning.tcp_keep_alive`、`tuning.tcp_keep_alive_interval`、
-`privacy.stun_allow.proxy_group`。
+服务的 `default_region`。
 
 ```json
 {
@@ -170,36 +169,27 @@ Windows、Android 的默认 `auto_redirect` 为 `null`。
 
 保留 `privacy.block_stun: true` 时，可用 `privacy.stun_allow` 为识别出的 UDP STUN 设置例外。
 Windows 默认允许星际战甲的 [Warframe.x64.exe](https://support.warframe.com/hc/en-us/articles/201541334-Basic-Network-Troubleshooting-Guide)
-通过 `🎮 GAMES` 策略组发送 STUN。Linux 和 Android 默认白名单为空。关闭阻断时白名单不参与路由。
+的 STUN 继续常规分流（`Route`），公网流量按进程匹配 `🎮 GAMES`，私网流量直连。Linux 和 Android 默认白名单为空。关闭阻断时白名单不参与路由。
 
 如需移除星际战甲例外，可在 `platforms.Windows.privacy.stun_allow` 中设置
 `"process_name": { "remove": ["Warframe.x64.exe"] }`。
 
-以下条件**任意一项**命中即放行，所有条目共享一个出口。数组按下文的覆盖操作填写。
+以下条件**任意一项**命中即放行，所有条目共用同一种处理模式。数组按下文的覆盖操作填写。
 
 - `process_name` 按本机进程文件名匹配，适用于 Windows 和 Linux。无法识别进程时该条件不命中。
-  同名进程也会命中，游戏的非 STUN 流量仍按原规则分流。
+  同名进程也会命中。普通游戏流量由下文的服务进程规则控制，两处配置相互独立。
 - `domain` 和 `domain_suffix` 匹配目标域名和域名后缀，依赖路由时已有的域名信息。
 - `ip_cidr` 匹配目标 IPv4/IPv6 网络地址，单个 IP 使用 /32 或 /128。
 
 | `outbound` | 通过广告和自定义域名阻断后的行为 |
 | --- | --- |
-| `Proxy`（默认） | 按 `proxy_group` 选择出口。无代理节点时拒绝。节点需支持 UDP |
+| `Proxy`（全局默认） | 使用规则集下载的初始 AUTO 或节点，不跟随策略组手动切换。无代理节点时拒绝。节点需支持 UDP |
 | `Direct` | 走 DIRECT，可能暴露真实公网出口地址 |
-| `Route` | 继续私网、服务和国内等常规分流，可能直连 |
+| `Route`（Windows 默认） | 继续私网、服务和国内等常规分流。无代理节点或策略组选中 DIRECT 时可能直连 |
 
-`privacy.stun_allow.proxy_group` 仅在 `outbound` 为 `Proxy` 时决定出口，所有白名单条目共用此设置：
-
-- 指定 `route.services` 的服务 ID（Windows 内置默认为 `"games"`），会跟随该策略组当前的选择。修改组名不影响引用，未知 ID 或移除被引用的服务会拒绝。
-  **组内直接或间接选中 DIRECT 时，STUN 也会直连。**
-- `null`（根默认值，Linux 和 Android 继承）使用规则集下载的初始 AUTO 或节点，不跟随策略组手动切换。
-- 在按来源分层模型下，在用户文件或环境变量根层显式设置 `proxy_group` 会覆盖 Windows 内置默认值；移除 `games` 服务时须同步将 `proxy_group` 改为其他服务 ID 或 `null`。
-
-例如，以下配置要求所有平台都存在游戏组。它只影响白名单命中的 STUN，不会改变普通游戏 UDP 的分流。
-
-```json
-{"privacy":{"stun_allow":{"outbound":"Proxy","proxy_group":"games"}}}
-```
+旧配置须删除 `privacy.stun_allow.proxy_group`，包括显式的 `null`，否则会因未知字段被拒绝。
+需要跟随策略组切换时，使用 `"outbound": "Route"`，在 `route.services` 中匹配对应进程或域名。
+仅在白名单中填写进程名不会创建服务路由。需要无节点时拒绝 STUN 的用户可显式指定 `Proxy`。
 
 调优只补齐来源节点缺失的值；
 例如 `tcp_keep_alive: null` 取消平台默认值，不会清除节点显式设置。
@@ -222,7 +212,9 @@ Windows 默认允许星际战甲的 [Warframe.x64.exe](https://support.warframe.
 ```
 
 `remove` 按元素完整 JSON 值深比较，不按 `id` 或 `tag` 匹配；对象属性顺序不影响匹配，
-数组顺序属于值的一部分。叠加及 `remove` 使用原始配置值：例如规则源的
+数组顺序属于值的一部分。完整对象中省略的可选字段按声明的默认值比较。例如，追加纯进程组后，
+下一层可用同一份对象将它删除；若该组已增加域名，原对象就不再匹配。只按 ID 删除可用 `remove_by_key`。
+叠加及 `remove` 使用原始配置值：例如规则源的
 `update_interval: "1d"` 与 `"24h"` 不作为相同元素匹配，单 tag 的 URL 模板也不会提前展开。
 整体操作不按 ID 隐式合并，也不拆分批量来源。
 
@@ -313,7 +305,7 @@ dotnet run --project src/BoxForge.Cli -- generate --platform Linux
 ## 地区 profile
 
 `route.regions` 的完整实体为 `id`、`display_name`、`pattern`。
-默认 ID 为 `us`、`jp`、`hk`、`sg`；ID 区分大小写，为以小写字母开头的
+默认 ID 为 `us`、`jp`、`hk`、`sg`、`isp`；ID 区分大小写，为以小写字母开头的
 1～32 位小写字母、数字或连字符。追加地区示例：
 
 ```json
@@ -333,9 +325,9 @@ JSON 中反斜杠需转义。地区匹配至少两个节点才生成 selector �
 
 ## 服务 profile
 
-`route.services` 的完整实体包含 `id`、`name`、普通数组 `rule_sets`、
-`default_region`、`precedes_domestic_routes`。默认服务 ID 为 `ai`、`google`、`github`、
-`spotify`、`games`；ID 规则与地区相同。追加示例：
+`route.services` 的完整实体须提供 `id`、`name`、`default_region`（可为 `null`），
+以及 `rule_sets`、`domain`、`process_name` 中至少一个非空数组。任一条件命中即可。默认服务 ID 为 `ai`、`google`、`github`、
+`spotify`、`games`、`premium`；ID 规则与地区相同。追加示例：
 
 ```json
 {
@@ -348,15 +340,84 @@ JSON 中反斜杠需转义。地区匹配至少两个节点才生成 selector �
 }
 ```
 
-服务规则集不得为空或重复，必须引用最终 `route.rule_sets` 的 tag；偏好地区须存在。
-服务同时生成查询前的 DNS 分类，不能引用 IP 专用的内置 `cnip`，与其他 tag 混用也会拒绝；
+服务引用的规则集不得重复，必须引用最终 `route.rule_sets` 的 tag；偏好地区须存在。
+规则集同时参与查询前的 DNS 分类，不能引用 IP 专用的内置 `cnip`，与其他 tag 混用也会拒绝；
 `cnip` 仍保留用于国内 IP 路由。自定义远程规则集应具有 DNS 查询前可匹配的分支，实际内容无法仅凭 tag 或 URL 离线判定，仍需由核心加载检查。
-`ads` 不受此限制，但广告 DNS NXDOMAIN 和路由拒绝始终先于服务；仅引用 `ads` 的服务会被前置广告规则遮蔽。
+`ads` 不受此限制，但广告 DNS NXDOMAIN 和路由拒绝始终先于服务；仅靠 `ads` 匹配的流量会被前置广告规则遮蔽。
 服务名是 selector tag，不得与其他有效标签冲突。`precedes_domestic_routes` 可省略，默认 `true`；
 所有内置服务（含 Spotify、Games）均为 `true`。`true` 服务优先于国内 `cn`/`cnip` 路由，
 `false` 服务位于国内路由之后，对 TCP、UDP 的所有端口一致生效，不开放任意阶段或绕过守卫。
 DNS 池顺序同样为优先服务 → DOMESTIC（`cn` 域名）→ 普通 `false` 服务 → GLOBAL，各服务阶段保持列表顺序。
 仅按 `cnip` 命中的目标无法在 DNS 查询前确定 IP 归属，不保证 DNS 查询出口总与业务出口相同。
+
+### PREMIUM 分流
+
+`🌐 PREMIUM` 合并 DustinWin 的 `media` 与 MetaCubeX 的海外社交、Reddit、Discord 规则。
+DNS 和路由均先匹配 AI、Google、GitHub、Spotify、GAMES，再匹配 PREMIUM，最后判断国内直连。
+例如 YouTube 与 Google 重叠时归 Google，Grok 与社交规则重叠时归 AI。
+与国内规则重叠的媒体域名也会优先走 PREMIUM。
+
+服务 `premium` 的 `default_region` 默认为 `us`。有多个美国节点时默认选择 `🇺🇸 US`，
+只有一个时直接选择该节点，没有时跟随 `🚀 PROXIES`。
+节点可以同时匹配多个分类，例如 `US ISP 01` 也会进入美国候选列表。
+已自行追加 `isp` 或 `premium` 的 profile 应改用 `patch`。
+
+### 按进程分流
+
+`process_name` 精确匹配本机进程文件名，适用于 Windows 和 Linux，不接受路径或通配符。
+同名进程都会匹配。各服务阶段先按列表顺序匹配进程，再按列表顺序匹配域名和规则集。
+无法识别进程时继续后续分流。私网直连、广告和自定义阻断、STUN 专用处理均在服务匹配之前。
+进程名不参与 DNS 分类，纯进程组不增加 DNS 池，也不会自动放行 STUN。
+
+Windows 默认将 `Warframe.x64.exe` 的普通公网流量及白名单公网 STUN 都交给 `🎮 GAMES`。
+若要独立切换节点，可用以下覆盖将进程从原组移入纯进程组，白名单 STUN 会跟随进程分流。
+
+```json
+{
+  "platforms": {
+    "Windows": {
+      "route": {
+        "services": {
+          "patch": [
+            { "id": "games", "process_name": { "remove": ["Warframe.x64.exe"] } }
+          ],
+          "append": [
+            { "id": "warframe", "name": "⚔️ Warframe", "default_region": "hk",
+              "process_name": ["Warframe.x64.exe"] }
+          ]
+        }
+      }
+    }
+  }
+}
+```
+
+### 精确域名
+
+服务可用 `domain` 补充精确域名。DNS 和路由在该服务原有优先级上匹配。
+域名不包含子域，不接受通配符或 IP，服务内按大小写不敏感判重。
+非空数组会占用内部 tag `service-<id>-domains`。
+
+内置 AI 服务保留 MetaCubeX 的 `category-ai-!cn`，另按
+[OpenAI 网络清单](https://help.openai.com/en/articles/9247338-network-recommendations-for-chatgpt-errors-on-web-and-apps)
+补充 `cdn.workos.com`、`forwarder.workos.com`、`frontend-apps-multi-region.workos.com`、
+`images.workoscdn.com`、`setup.workos.com`、`workos.imgix.net`。
+其他应用访问这些共享主机也会匹配 AI。其余内置服务默认无补充域名。
+
+例如在保留默认列表的同时追加一个主机：
+
+```json
+{
+  "route": {
+    "services": { "patch": [
+      { "id": "ai", "domain": { "append": ["extra.example"] } }
+    ] }
+  }
+}
+```
+
+将示例中的 `{"append":["extra.example"]}` 换成 `{"remove":["cdn.workos.com"]}` 可移除一项，
+换成 `{"replace":[]}` 可清空补充列表。这不会排除远程规则集本身匹配的域名。
 
 ## rule-set 来源 profile
 
@@ -481,9 +542,9 @@ kebab-case，并按对象用途区分。默认地区组如下，地区覆盖可�
 | 类型 | 固定 tag |
 | --- | --- |
 | 主 selector | `🚀 PROXIES` |
-| 地区 selector | `🇺🇸 US`、`🇯🇵 JP`、`🇭🇰 HK`、`🇸🇬 SG` |
-| 地区 URLTest | `🇺🇸 US AUTO`、`🇯🇵 JP AUTO`、`🇭🇰 HK AUTO`、`🇸🇬 SG AUTO` |
-| 服务 selector | `🤖 AI`、`🔎 Google`、`🐙 GitHub`、`🎵 Spotify`、`🎮 GAMES` |
+| 地区 selector | `🇺🇸 US`、`🇯🇵 JP`、`🇭🇰 HK`、`🇸🇬 SG`、`🏠 ISP` |
+| 地区 URLTest | `🇺🇸 US AUTO`、`🇯🇵 JP AUTO`、`🇭🇰 HK AUTO`、`🇸🇬 SG AUTO`、`🏠 ISP AUTO` |
+| 服务 selector | `🤖 AI`、`🔎 Google`、`🐙 GitHub`、`🎵 Spotify`、`🎮 GAMES`、`🌐 PREMIUM` |
 | 直连 outbound | `DIRECT` |
 
 内部基础设施 tag 如下：
@@ -511,7 +572,7 @@ DNS evaluate/respond 的响应 tag 使用 `response-范围-优先级`：
 `response-global-primary-a`、`response-global-secondary-a`。
 允许放行的 AAAA 查询同样使用独立 tag，后缀改为 `-aaaa`。
 这些响应 tag 均按有效 profile 的服务 ID 生成为全平台保留名称。
-内置规则集使用 BoxForge 语义 tag：`ads`、`ai`、`google`、`github`、`spotify`、`games`、`cn`、`cnip`，可通过来源 profile 追加新 tag。外部文件名由来源映射决定，
+内置规则集使用 BoxForge 语义 tag：`ads`、`ai`、`google`、`github`、`spotify`、`games`、`media`、`social`、`reddit`、`discord`、`cn`、`cnip`，可通过来源 profile 追加新 tag。外部文件名由来源映射决定，
 不作为内部命名约定。
 
 订阅中的真实节点保留来源名称。若节点名与任一有效地区或服务 tag、BoxForge 固定 tag、DNS 响应 tag

@@ -814,7 +814,11 @@ public sealed class ProfileConfigurationTests
     [TestCase("name", "\"AI\\n\"")]
     [TestCase("default_region", "\"missing\"")]
     [TestCase("rule_sets", "null")]
-    [TestCase("rule_sets", "[]")]
+    [TestCase("process_name", "[null]")]
+    [TestCase("process_name", """[""]""")]
+    [TestCase("process_name", """["game/*.exe"]""")]
+    [TestCase("process_name", """["*.exe"]""")]
+    [TestCase("process_name", """["game.exe","game.exe"]""")]
     [TestCase("rule_sets", "[null]")]
     [TestCase("rule_sets", "[1]")]
     [TestCase("rule_sets", "[\"missing\"]")]
@@ -875,6 +879,94 @@ public sealed class ProfileConfigurationTests
             Assert.That(profile.Resolve(platform).Services.Single(service => service.Id == "games").RuleSets, Is.EqualTo(new[] { "games" }));
     }
 
+    [Test]
+    public void ServiceRequiresAtLeastOneMatch() =>
+        Assert.Throws<ProfileValidationException>(() => ReplaceEntity("route", "services", "ai",
+            new JsonObject { ["rule_sets"] = new JsonArray(), ["domain"] = new JsonArray() }));
+
+    [Test]
+    public async Task ProcessOnlyGroupCanTakeOverWarframeWithoutAddingDnsRules()
+    {
+        var profile = BoxForgeProfile.Default.ApplyOverrides(JsonNode.Parse("""
+            {"platforms":{"Windows":{
+              "route":{"services":{
+                "patch":[{"id":"games","process_name":{"remove":["Warframe.x64.exe"]}}],
+                "append":[{"id":"warframe","name":"Warframe","default_region":"hk","process_name":["Warframe.x64.exe"]}]
+              }}
+            }}}
+            """)!.AsObject());
+        using var baseline = await Generate(BoxForgeProfile.Default, TargetPlatform.Windows, Yaml("US01"));
+        using var document = await Generate(profile, TargetPlatform.Windows, Yaml("US01"));
+        var root = document.RootElement;
+        Assert.That(JsonElement.DeepEquals(root.GetProperty("dns"), baseline.RootElement.GetProperty("dns")), Is.True);
+        var group = root.GetProperty("outbounds").EnumerateArray().Single(o => o.GetProperty("tag").GetString() == "Warframe");
+        Assert.That(group.GetProperty("type").GetString(), Is.EqualTo("selector"));
+        var rules = root.GetProperty("route").GetProperty("rules").EnumerateArray().ToArray();
+        var process = rules.Single(r => r.TryGetProperty("process_name", out _));
+        Assert.That(process.GetProperty("process_name")[0].GetString(), Is.EqualTo("Warframe.x64.exe"));
+        Assert.That(process.GetProperty("outbound").GetString(), Is.EqualTo("Warframe"));
+        Assert.That(process.TryGetProperty("rule_set", out _), Is.False);
+        Assert.That(rules.Any(r => r.TryGetProperty("protocol", out var protocol) && protocol.EnumerateArray().Any(value => value.GetString() == "stun")), Is.False);
+        Assert.That(profile.Resolve(TargetPlatform.Linux).Services.Any(service => service.Id == "warframe"), Is.False);
+    }
+
+    [Test]
+    public async Task OrdinaryProcessesFollowDomesticButPrecedeOrdinaryDomainOnlyServices()
+    {
+        var profile = BoxForgeProfile.Default.ApplyOverrides(JsonNode.Parse("""
+            {"route":{"services":{"append":[
+              {"id":"site","name":"Site","default_region":null,"domain":["site.example"],"precedes_domestic_routes":false},
+              {"id":"app","name":"App","default_region":null,"process_name":["app.exe"],"precedes_domestic_routes":false}
+            ]}}}
+            """)!.AsObject());
+        using var document = await Generate(profile, TargetPlatform.Linux, Yaml("US01"));
+        var rules = document.RootElement.GetProperty("route").GetProperty("rules").EnumerateArray().ToArray();
+        int domestic = Array.FindIndex(rules, r => r.TryGetProperty("rule_set", out var tags) && tags[0].GetString() == "cnip");
+        int process = Array.FindIndex(rules, r => r.TryGetProperty("process_name", out _));
+        int domain = Array.FindIndex(rules, r => r.TryGetProperty("rule_set", out var tags) && tags[0].GetString() == "service-site-domains");
+        Assert.That(domestic, Is.GreaterThanOrEqualTo(0));
+        Assert.That(process, Is.GreaterThan(domestic).And.LessThan(domain));
+        Assert.That(document.RootElement.GetProperty("dns").GetRawText(), Does.Contain("service-site-domains").And.Not.Contain("service-app-"));
+    }
+
+    [Test]
+    public async Task ServiceDomainsCanBeClearedOrAppendedWithoutChangingRemoteSources()
+    {
+        var profile = BoxForgeProfile.Default.ApplyOverrides(JsonNode.Parse("""
+            {"route":{"services":{"patch":[
+              {"id":"ai","domain":{"replace":[]}},
+              {"id":"github","domain":{"append":["Extra.Example"]}}
+            ]}}}
+            """)!.AsObject());
+        using var document = await Generate(profile, TargetPlatform.Linux, Yaml("US01"));
+        var route = document.RootElement.GetProperty("route");
+        var inline = route.GetProperty("rule_set").EnumerateArray().Single(s => s.GetProperty("type").GetString() == "inline");
+        Assert.That(inline.GetProperty("tag").GetString(), Is.EqualTo("service-github-domains"));
+        Assert.That(inline.GetProperty("rules")[0].GetProperty("domain")[0].GetString(), Is.EqualTo("extra.example"));
+        foreach (string id in new[] { "ai", "github" })
+        {
+            string[] expected = id == "ai" ? ["ai"] : ["github", "service-github-domains"];
+            var routing = route.GetProperty("rules").EnumerateArray().Single(r =>
+                r.TryGetProperty("rule_set", out var tags) && tags[0].GetString() == id);
+            var dns = document.RootElement.GetProperty("dns").GetProperty("rules").EnumerateArray().Single(r =>
+                r.TryGetProperty("tag", out var tag) && tag.GetString() == $"response-service-{id}-primary");
+            foreach (var rule in new[] { routing, dns })
+                Assert.That(rule.GetProperty("rule_set").EnumerateArray().Select(t => t.GetString()), Is.EqualTo(expected));
+        }
+    }
+
+    [TestCase("*.example.com")]
+    [TestCase("CDN.WorkOS.com")]
+    [TestCase("192.0.2.1")]
+    public void ServiceDomainsRejectInvalidOrDuplicateNames(string domain)
+    {
+        var patch = JsonSerializer.SerializeToNode(new
+        {
+            route = new { services = new { patch = new[] { new { id = "ai", domain = new { append = new[] { domain } } } } } }
+        })!.AsObject();
+        Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.ApplyOverrides(patch));
+    }
+
     [TestCase("cn")]
     [TestCase("ads")]
     public async Task KnownDomainServiceScopesRemainValidAndAdsRetainPriority(string scope)
@@ -922,6 +1014,7 @@ public sealed class ProfileConfigurationTests
         profile = ReplaceEntity("route", "services", "ai", new JsonObject
         {
             ["name"] = "Custom AI",
+            ["domain"] = new JsonArray(),
             ["default_region"] = "tw",
             ["precedes_domestic_routes"] = priority,
             ["rule_sets"] = new JsonArray("games")
@@ -1046,6 +1139,7 @@ public sealed class ProfileConfigurationTests
     [TestCase("response-global-primary-aaaa")]
     [TestCase("🇺🇸 US")]
     [TestCase("🤖 AI")]
+    [TestCase("service-ai-domains")]
     public void RuleSetTagsRejectInvalidNamesAndEffectiveTagCollisions(string tag) => Assert.Throws<ProfileValidationException>(() =>
         BoxForgeProfile.Default.ApplyOverrides(ArrayOperation("route", "rule_sets", "append", new JsonObject
         { ["tags"] = new JsonArray(tag), ["url"] = "https://rules.example.net/new.srs", ["update_interval"] = "1d" })));
@@ -1518,8 +1612,7 @@ public sealed class ProfileConfigurationTests
         };
         var profile = BoxForgeProfile.Default.ApplyOverrides(new JsonObject
         {
-            ["route"] = new JsonObject { ["services"] = operations },
-            ["privacy"] = new JsonObject { ["stun_allow"] = new JsonObject { ["proxy_group"] = null } }
+            ["route"] = new JsonObject { ["services"] = operations }
         });
         Assert.Multiple(() =>
         {
@@ -1689,6 +1782,47 @@ public sealed class ProfileConfigurationTests
     {
         var overlay = JsonNode.Parse("{\"platforms\":{\"Windows\":{\"route\":{\"services\":" + operation + "}}}}")!.AsObject();
         Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.Resolve(TargetPlatform.Linux, overlay));
+    }
+
+    [Test]
+    public void ProcessOnlyServiceCanBeRemovedByItsOriginalValueAcrossLayers()
+    {
+        var service = JsonNode.Parse("""
+            {"id":"app","name":"App","default_region":null,"process_name":["app.exe"]}
+            """)!.AsObject();
+        var added = BoxForgeProfile.Default.ApplyOverrides(ArrayOperation("route", "services", "append", service));
+        var remove = ArrayOperation("route", "services", "remove", service.DeepClone());
+        var removed = added.ApplyOverrides(remove);
+        Assert.That(removed.ToResolvedJson(), Is.EqualTo(BoxForgeProfile.Default.ToResolvedJson()));
+        Assert.That(service.Count, Is.EqualTo(4));
+        var changed = added.ApplyOverrides(JsonNode.Parse("""
+            {"route":{"services":{"patch":[{"id":"app","domain":{"append":["app.example"]}}]}}}
+            """)!.AsObject());
+        Assert.Throws<ProfileValidationException>(() => changed.ApplyOverrides(remove));
+    }
+
+    [Test]
+    public void PlatformPatchExtendsProcessOnlyServicesAfterSetAndInsert()
+    {
+        var profile = Load("""
+            {"route":{"services":{
+              "set":[{"id":"google","name":"Browser","default_region":null,"process_name":["browser.exe"]}],
+              "insert_before":[{"before":{"id":"games"},"value":{
+                "id":"app","name":"App","default_region":null,"process_name":["app.exe"]
+              }}]
+            }},"platforms":{"Windows":{"route":{"services":{"patch":[
+              {"id":"google","rule_sets":{"append":["google"]}},
+              {"id":"app","domain":{"append":["app.example"]}}
+            ]}}}}}
+            """);
+        var windows = profile.Resolve(TargetPlatform.Windows).Services;
+        var browser = windows.Single(service => service.Id == "google");
+        Assert.That(browser.ProcessName, Is.EqualTo(new[] { "browser.exe" }));
+        Assert.That(browser.RuleSets, Is.EqualTo(new[] { "google" }));
+        Assert.That(windows.Single(service => service.Id == "app").Domain, Is.EqualTo(new[] { "app.example" }));
+        var linux = profile.Resolve(TargetPlatform.Linux).Services;
+        Assert.That(linux.Single(service => service.Id == "google").RuleSets, Is.Empty);
+        Assert.That(linux.Single(service => service.Id == "app").Domain, Is.Empty);
     }
 
     [Test]

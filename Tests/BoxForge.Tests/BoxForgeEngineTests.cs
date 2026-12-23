@@ -174,6 +174,7 @@ public sealed class BoxForgeEngineTests
     [TestCase("{\"dns\":{\"fakeip\":{\"inet6_range\":\"2001:3::/48\"}}}", false)]
     [TestCase("{\"dns\":{\"timeout\":\"5s\"}}", true)]
     [TestCase("{\"route\":{\"block\":{\"domain_suffix\":{\"append\":[\"custom.example\"]}}}}", true)]
+    [TestCase("""{"route":{"services":{"patch":[{"id":"ai","domain":{"append":["extra.example"]}}]}}}""", true)]
     [TestCase("{\"tuning\":{\"connect_timeout\":\"11s\"}}", false)]
     public async Task CacheIdentityTracksEffectiveDnsConfiguration(string overlay, bool changesIdentity)
     {

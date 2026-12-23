@@ -19,6 +19,7 @@ public record SingboxRuleSet
     [JsonPropertyName("tag")]
     [JsonConverter(typeof(StringOrArrayJsonConverter))]
     public List<string>? Tag { get; init; }
+    [JsonPropertyName("rules")] public List<RouteRule>? Rules { get; init; }
     [JsonPropertyName("format")] public RuleSetFormat? Format { get; init; }
     [JsonPropertyName("url")] public string? Url { get; init; }
     [JsonPropertyName("http_client")] public string? HttpClient { get; init; }

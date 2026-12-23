@@ -96,8 +96,9 @@ internal sealed record ConfigurationPlan(
         Require(ruleSets, RuleSetTags.Ads, "IR005", "plan.dns.blocked_rule_set");
         if (!Dns.Pools.IsDefaultOrEmpty)
         {
-            var serviceRoutes = Route.Services.IsDefault ? [] : Route.Services;
-            int domesticIndex = serviceRoutes.Count(service => service?.PrecedesDomesticRoutes == true);
+            var serviceRoutes = Route.Services.IsDefault ? [] :
+                Route.Services.Where(service => service is not null && !service.RuleSets.IsDefaultOrEmpty).ToArray();
+            int domesticIndex = serviceRoutes.Count(service => service.PrecedesDomesticRoutes);
             if (Dns.Pools.Length != serviceRoutes.Length + 2)
                 diagnostics.Add(new("IR011", "plan.dns.pools", "DNS 必须依次包含优先服务、国内、普通服务和全局解析池。"));
             for (int index = 0; index < Dns.Pools.Length; index++)
@@ -111,7 +112,6 @@ internal sealed record ConfigurationPlan(
                 bool domestic = index == domesticIndex;
                 bool service = !domestic && index < serviceRoutes.Length + 1;
                 int serviceIndex = index < domesticIndex ? index : index - 1;
-                if (service && serviceRoutes[serviceIndex] is null) continue;
                 string? serviceId = service ? serviceRoutes[serviceIndex].ServiceId : null;
                 ImmutableArray<string> scopeSets = service ? serviceRoutes[serviceIndex].RuleSets : domestic ? [RuleSetTags.Cn] : default;
                 string? detour = service ? serviceRoutes[serviceIndex].Outbound : domestic ? null : Groups.Main.Name;

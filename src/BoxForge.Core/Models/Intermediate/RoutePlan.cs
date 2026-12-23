@@ -83,8 +83,8 @@ internal sealed record RoutePlan(
             if (service.PrecedesDomesticRoutes && ordinarySeen)
                 diagnostics.Add(new("IR010", path + ".priority", "优先服务必须位于普通服务之前。"));
             ordinarySeen |= !service.PrecedesDomesticRoutes;
-            if (service.RuleSets.IsDefaultOrEmpty)
-                diagnostics.Add(new("IR008", path + ".rule_sets", "路由服务必须限定规则集。"));
+            if (service.RuleSets.IsDefault || (service.RuleSets.IsEmpty && service.ProcessName.IsDefaultOrEmpty))
+                diagnostics.Add(new("IR008", path + ".rule_sets", "路由服务必须限定规则集或进程名。"));
             else
                 for (int scope = 0; scope < service.RuleSets.Length; scope++)
                     if (!tags.Contains(service.RuleSets[scope]))
@@ -96,13 +96,13 @@ internal sealed record RoutePlan(
 internal sealed record StunPolicyPlan(
     bool BlockStun,
     StunAllowOutbound Outbound,
-    string? ProxyOutbound,
     ImmutableArray<string> Domain,
     ImmutableArray<string> DomainSuffix,
     ImmutableArray<string> IpCidr,
     ImmutableArray<string> ProcessName)
 {
-    internal static readonly StunPolicyPlan Default = new(true, StunAllowOutbound.Proxy, null, [], [], [], []);
+    internal static readonly StunPolicyPlan Default = new(true, StunAllowOutbound.Proxy, [], [], [], []);
+    internal string? ProxyOutbound { get; init; }
 
     internal bool HasTargets => !Domain.IsDefaultOrEmpty || !DomainSuffix.IsDefaultOrEmpty || !IpCidr.IsDefaultOrEmpty;
     internal bool HasAllow => BlockStun && (HasTargets || !ProcessName.IsDefaultOrEmpty);
@@ -110,14 +110,15 @@ internal sealed record StunPolicyPlan(
     internal static StunPolicyPlan FromProfile(PrivacyProfile privacy, string? proxyOutbound)
     {
         var allow = privacy.StunAllow;
-        return new StunPolicyPlan(
+        var policy = new StunPolicyPlan(
             privacy.BlockStun,
             allow.Outbound,
-            proxyOutbound,
             [.. allow.Domain.Select(domain => domain.ToLowerInvariant())],
             [.. allow.DomainSuffix.Select(domain => domain.ToLowerInvariant())],
             allow.IpCidr,
             allow.ProcessName);
+        return policy.HasAllow && policy.Outbound == StunAllowOutbound.Proxy
+            ? policy with { ProxyOutbound = proxyOutbound } : policy;
     }
 
     internal void CollectDiagnostics(string path, List<ConfigDiagnostic> diagnostics)
@@ -158,7 +159,9 @@ internal sealed record StunPolicyPlan(
     }
 }
 
-internal sealed record RuleSetPlan(ImmutableArray<string> Tags, string Url, string UpdateInterval);
+internal sealed record RuleSetPlan(ImmutableArray<string> Tags, string? Url, string? UpdateInterval,
+    ImmutableArray<string> Domain = default);
 
 internal sealed record ServiceRoutePlan(
-    string ServiceId, ImmutableArray<string> RuleSets, string Outbound, bool PrecedesDomesticRoutes);
+    string ServiceId, ImmutableArray<string> RuleSets, string Outbound, bool PrecedesDomesticRoutes,
+    ImmutableArray<string> ProcessName);

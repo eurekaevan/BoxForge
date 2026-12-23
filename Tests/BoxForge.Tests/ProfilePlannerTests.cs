@@ -29,7 +29,7 @@ public sealed class ProfilePlannerTests
               "ip_cidr":{"append":["192.0.2.0/24","2001:db8::/32"]}
             }}}
             """)!.AsObject();
-        if (outbound != "Proxy") patch["privacy"]!["stun_allow"]!["outbound"] = outbound;
+        patch["privacy"]!["stun_allow"]!["outbound"] = outbound;
         var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Windows, patch);
         var plan = ConfigurationPlanner.Plan(CreateCatalog("US01", "US02"), settings);
         var config = new SingboxConfigBuilder().Build(plan, null);
@@ -61,49 +61,69 @@ public sealed class ProfilePlannerTests
         Assert.That(forced, Is.LessThan(rules.FindIndex(r => r.IpIsPrivate == true)));
         Assert.That(rules[forced].Action, Is.EqualTo(RouteRuleAction.Route));
         Assert.That(rules[forced].Outbound, Is.EqualTo(outbound == "Direct"
-            ? SingboxTags.DirectOutbound : "🎮 GAMES"));
+            ? SingboxTags.DirectOutbound : config.HttpClients.Single().Detour));
     }
 
-    [TestCase("""{"privacy":{"stun_allow":{"process_name":{"replace":["OtherGame.exe"]}}}}""", "🎮 GAMES")]
-    [TestCase("""{"privacy":{"stun_allow":{"proxy_group":"google"}}}""", "🔎 Google")]
-    [TestCase("""{"route":{"services":{"patch":[{"id":"games","name":"My Games"}]}}}""", "My Games")]
-    [TestCase("""{"route":{"services":{"remove_by_key":[{"id":"games"}]}},"privacy":{"stun_allow":{"proxy_group":null}}}""", "US01")]
-    [TestCase("""{"privacy":{"stun_allow":{"proxy_group":null}}}""", "US01")]
-    public void StunProxySelectsServiceWithoutChangingRuleSetDownloads(string patch, string expected)
+    [TestCase(TargetPlatform.Windows, StunAllowOutbound.Route)]
+    [TestCase(TargetPlatform.Linux, StunAllowOutbound.Proxy)]
+    [TestCase(TargetPlatform.Android, StunAllowOutbound.Proxy)]
+    public void StunDefaultsArePlatformSpecific(TargetPlatform platform, StunAllowOutbound expected)
     {
-        var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Windows, JsonNode.Parse(patch)!.AsObject());
-        var plan = ConfigurationPlanner.Plan(CreateCatalog("US01"), settings);
-        var config = new SingboxConfigBuilder().Build(plan, null);
-        Assert.That(config.Route.Rules.Single(r => r.Protocol?.Contains("stun") == true).Outbound, Is.EqualTo(expected));
-        Assert.That(config.HttpClients.Single().Detour, Is.EqualTo("US01"));
+        var settings = BoxForgeProfile.Default.Resolve(platform);
+        Assert.That(settings.Privacy.StunAllow.Outbound, Is.EqualTo(expected));
+        var rules = SingboxRouteEmitter.Emit(ConfigurationPlanner.Plan(CreateCatalog("US01"), settings).Route).Rules;
+        if (platform != TargetPlatform.Windows)
+        {
+            Assert.That(rules.Single(r => r.Protocol?.Contains("stun") == true).Action, Is.EqualTo(RouteRuleAction.Reject));
+            return;
+        }
+        Assert.That(rules.Any(r => r.Protocol?.Contains("stun") == true), Is.False);
+        var guard = rules.Single(r => r.Rules?.Any(child => child.Protocol?.Contains("stun") == true) == true);
+        Assert.That(guard.Action, Is.EqualTo(RouteRuleAction.Reject));
+        var process = rules.Single(r => r.ProcessName?.Contains("Warframe.x64.exe") == true);
+        Assert.That(guard.Rules!.Single(r => r.Invert == true).ProcessName, Is.EqualTo(process.ProcessName));
+        Assert.That(process.Outbound, Is.EqualTo("🎮 GAMES"));
+        int privateDirect = rules.FindIndex(r => r.IpIsPrivate == true);
+        Assert.That(privateDirect, Is.GreaterThan(rules.IndexOf(guard)).And.LessThan(rules.IndexOf(process)));
     }
 
     [Test]
-    public void StunProxyUsesSourceMajorRootAndPlatformOverrides()
+    public void StunOutboundUsesSourceMajorRootAndPlatformOverrides()
     {
         var profile = BoxForgeProfile.Default.ApplyOverrides(JsonNode.Parse("""
-            {"privacy":{"stun_allow":{"proxy_group":"google","process_name":{"append":["client"]}}},
-             "platforms":{"Linux":{"privacy":{"stun_allow":{"proxy_group":"spotify"}}}}}
+            {"privacy":{"stun_allow":{"outbound":"Direct"}},
+             "platforms":{"Linux":{"privacy":{"stun_allow":{"outbound":"Route"}}}}}
             """)!.AsObject());
-        Assert.That(profile.Resolve(TargetPlatform.Windows).Privacy.StunAllow.ProxyGroup, Is.EqualTo("google"));
-        Assert.That(profile.Resolve(TargetPlatform.Linux).Privacy.StunAllow.ProxyGroup, Is.EqualTo("spotify"));
-        Assert.That(profile.Resolve(TargetPlatform.Android).Privacy.StunAllow.ProxyGroup, Is.EqualTo("google"));
-        var request = JsonNode.Parse("""{"privacy":{"stun_allow":{"proxy_group":null}}}""")!.AsObject();
-        Assert.That(profile.Resolve(TargetPlatform.Windows, request).Privacy.StunAllow.ProxyGroup, Is.Null);
-        Assert.That(profile.Resolve(TargetPlatform.Linux, request).Privacy.StunAllow.ProxyGroup, Is.Null);
+        Assert.That(profile.Resolve(TargetPlatform.Windows).Privacy.StunAllow.Outbound, Is.EqualTo(StunAllowOutbound.Direct));
+        Assert.That(profile.Resolve(TargetPlatform.Linux).Privacy.StunAllow.Outbound, Is.EqualTo(StunAllowOutbound.Route));
+        var request = JsonNode.Parse("""{"privacy":{"stun_allow":{"outbound":"Proxy"}}}""")!.AsObject();
+        Assert.That(profile.Resolve(TargetPlatform.Linux, request).Privacy.StunAllow.Outbound, Is.EqualTo(StunAllowOutbound.Proxy));
+    }
+
+    [Test]
+    public void WindowsStunRouteRetainsNormalFallbackWhenNoNodesExist()
+    {
+        var plan = ConfigurationPlanner.Plan(CreateCatalog(), BoxForgeProfile.Default.Resolve(TargetPlatform.Windows));
+        var rules = SingboxRouteEmitter.Emit(plan.Route).Rules;
+        Assert.That(rules.Any(r => r.Protocol?.Contains("stun") == true), Is.False);
+        var game = rules.Single(r => r.ProcessName?.Contains("Warframe.x64.exe") == true);
+        Assert.That(plan.Groups.Services.Single(group => group.Name == game.Outbound).Preferred, Is.EqualTo(plan.Groups.Main.Name));
+        Assert.That(plan.Groups.Main.Preferred, Is.EqualTo(SingboxTags.DirectOutbound));
     }
 
     [Test]
     public void StunProxyWithoutNodesRejectsInsteadOfGoingDirect()
     {
-        var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Windows);
+        var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Windows,
+            JsonNode.Parse("""{"privacy":{"stun_allow":{"outbound":"Proxy"}}}""")!.AsObject());
         var route = SingboxRouteEmitter.Emit(ConfigurationPlanner.Plan(CreateCatalog(), settings).Route);
         Assert.That(route.Rules.Single(r => r.Protocol?.Contains("stun") == true).Action,
             Is.EqualTo(RouteRuleAction.Reject));
     }
 
     [TestCase("""{"outbound":"Unknown"}""")]
-    [TestCase("""{"proxy_group":"missing"}""")]
+    [TestCase("""{"proxy_group":"games"}""")]
+    [TestCase("""{"proxy_group":null}""")]
     [TestCase("""{"domain":{"append":["*.example.com"]}}""")]
     [TestCase("""{"domain_suffix":{"append":[".example.com"]}}""")]
     [TestCase("""{"ip_cidr":{"append":["192.0.2.1/24"]}}""")]
@@ -117,11 +137,12 @@ public sealed class ProfilePlannerTests
     }
 
     [Test]
-    public void RemovingGamesServiceRequiresClearingWindowsStunProxyGroup()
+    public void RemovingGamesServiceLeavesStunAllowIndependent()
     {
         var patch = JsonNode.Parse("""{"route":{"services":{"remove_by_key":[{"id":"games"}]}}}""")!.AsObject();
-        var error = Assert.Throws<ProfileValidationException>(() => BoxForgeProfile.Default.Resolve(TargetPlatform.Windows, patch))!;
-        Assert.That(error.Diagnostics.Single().Path, Is.EqualTo("profile.effective.Windows.privacy.stun_allow.proxy_group"));
+        var settings = BoxForgeProfile.Default.Resolve(TargetPlatform.Windows, patch);
+        Assert.That(settings.Services.Any(service => service.Id == "games"), Is.False);
+        Assert.That(settings.Privacy.StunAllow.ProcessName, Is.EqualTo(new[] { "Warframe.x64.exe" }));
     }
 
     [Test]
@@ -460,6 +481,8 @@ public sealed class ProfilePlannerTests
             "香港 02",
             "新加坡 01",
             "新加坡 02",
+            "ISP 01",
+            "isp02",
             "其他 01");
 
         ProfilePlan plan = Plan(nodes, BoxForgeProfile.Default);
@@ -470,11 +493,11 @@ public sealed class ProfilePlannerTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(plan.RegionOutbounds, Has.Count.EqualTo(4));
-            Assert.That(plan.RegionAutoOutbounds, Has.Count.EqualTo(4));
+            Assert.That(plan.RegionOutbounds, Has.Count.EqualTo(5));
+            Assert.That(plan.RegionAutoOutbounds, Has.Count.EqualTo(5));
             Assert.That(
                 plan.RegionOutbounds.Select(outbound => outbound.Tag),
-                Is.EqualTo(new[] { "🇺🇸 US", "🇯🇵 JP", "🇭🇰 HK", "🇸🇬 SG" }));
+                Is.EqualTo(new[] { "🇺🇸 US", "🇯🇵 JP", "🇭🇰 HK", "🇸🇬 SG", "🏠 ISP" }));
             Assert.That(
                 plan.RegionAutoOutbounds.Select(outbound => outbound.Tag),
                 Is.EqualTo(new[]
@@ -482,7 +505,8 @@ public sealed class ProfilePlannerTests
                     "🇺🇸 US AUTO",
                     "🇯🇵 JP AUTO",
                     "🇭🇰 HK AUTO",
-                    "🇸🇬 SG AUTO"
+                    "🇸🇬 SG AUTO",
+                    "🏠 ISP AUTO"
                 }));
             Assert.That(plan.MainOutbound.Default, Is.EqualTo(unitedStates));
             Assert.That(

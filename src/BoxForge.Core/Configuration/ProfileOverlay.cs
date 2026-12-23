@@ -102,7 +102,7 @@ internal static class ProfileOverlay
                 var item = entries[index];
                 if (operation is "replace" or "append" or "remove")
                 {
-                    _ = Deserialize(item, elementType, entryPath);
+                    ValidateItem(item, entryPath);
                     continue;
                 }
                 if (item is not JsonObject entry) throw new ProfileValidationException(entryPath, $"{path}.{operation}: 元素必须为对象。");
@@ -111,7 +111,7 @@ internal static class ProfileOverlay
                     if (entry.Count != 2 || entry["before"] is not JsonObject before || entry["value"] is not JsonObject entity)
                         throw new ProfileValidationException(entryPath, $"{path}.insert_before: 必须包含 before 选择器和完整 value 对象。");
                     _ = Identity(before, elementType, entryPath + ".before", selectorOnly: true);
-                    _ = Deserialize(entity, elementType, entryPath + ".value");
+                    ValidateItem(entity, entryPath + ".value");
                 }
                 else
                 {
@@ -119,11 +119,22 @@ internal static class ProfileOverlay
                     if (operation == "remove_by_key") continue;
                     JsonObject body = Payload(entry, elementType, operation == "patch");
                     if (operation == "patch") ValidateStructure(body, elementType, entryPath);
-                    else _ = Deserialize(body, elementType, entryPath);
+                    else ValidateItem(entry, entryPath, body);
                 }
             }
         }
         return operations;
+
+        // Complete only full entities in the private overlay snapshot. A patch must stay partial.
+        void ValidateItem(JsonNode? item, string itemPath, JsonObject? payload = null)
+        {
+            object? value = Deserialize(payload ?? item, elementType, itemPath);
+            if (item is not JsonObject entity) return;
+            var options = BuiltInProfile.JsonOptions;
+            foreach (var field in options.GetTypeInfo(elementType).Properties)
+                if (!entity.ContainsKey(field.Name) && field.Get is { } get)
+                    entity[field.Name] = JsonSerializer.SerializeToNode(get(value!), field.PropertyType, options);
+        }
     }
 
     private static string IdentityKey(Type type, string path)
@@ -235,11 +246,8 @@ internal static class ProfileOverlay
                         if (operation == "set") result[index] = body;
                         else
                         {
-                            // Appended entities may omit optional fields; restore their declared defaults before patching.
-                            JsonObject entity = JsonSerializer.SerializeToNode(
-                                result[index]!.Deserialize(elementType, BuiltInProfile.JsonOptions), elementType, BuiltInProfile.JsonOptions)!.AsObject();
+                            var entity = result[index]!.AsObject();
                             foreach (var (key, item) in body) Merge(entity, key, item, entryPath, elementType, structureValidated: true);
-                            result[index] = entity;
                         }
                         if (!Matches(result[index], IdentityKey(elementType, path), Identity(selector, elementType, entryPath)))
                             throw new ProfileValidationException(entryPath, $"{path}.{operation}: 不能修改被选择元素的身份键。");

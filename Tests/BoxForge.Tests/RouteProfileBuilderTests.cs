@@ -19,6 +19,7 @@ public sealed class RouteProfileBuilderTests
     private static readonly string[] DustinWinRuleSetTags =
     [
         "games",
+        "media",
         RuleSetTags.Cn,
         RuleSetTags.CnIp
     ];
@@ -84,7 +85,7 @@ public sealed class RouteProfileBuilderTests
                 Is.EqualTo(profile.Services.Where(service => service.PrecedesDomesticRoutes).Select(service => service.Name)));
             Assert.That(plan.Services.Where(service => !service.PrecedesDomesticRoutes).Select(service => service.Outbound),
                 Is.EqualTo(profile.Services.Where(service => !service.PrecedesDomesticRoutes).Select(service => service.Name)));
-            Assert.That(plan.RuleSets.SelectMany(source => source.Tags), Is.EqualTo(profile.Resolve(platform).RuleSets.SelectMany(source => source.Tags)));
+            Assert.That(plan.RuleSets.SelectMany(source => source.Tags), Is.EqualTo(profile.Resolve(platform).RuleSets.SelectMany(source => source.Tags).Append("service-ai-domains")));
         });
 
         static void ClearMatchers(RouteRule rule)
@@ -287,7 +288,7 @@ public sealed class RouteProfileBuilderTests
         SingboxRuleSet dustinWinRuleSet = route.RuleSet.Single(ruleSet =>
             ruleSet.Tag?.Contains("games") == true);
         Dictionary<string, string?> metaCubeXUrls = route.RuleSet
-            .Where(ruleSet => ruleSet != dustinWinRuleSet)
+            .Where(ruleSet => ruleSet.Type == RuleSetType.Remote && ruleSet != dustinWinRuleSet)
             .ToDictionary(ruleSet => ruleSet.Tag!.Single(), ruleSet => ruleSet.Url);
         RouteRule? adBlockingRejectRule = route.Rules.SingleOrDefault(rule =>
             rule.Action == RouteRuleAction.Reject
@@ -296,7 +297,14 @@ public sealed class RouteProfileBuilderTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(route.RuleSet, Has.Count.EqualTo(6));
+            Assert.That(route.RuleSet, Has.Count.EqualTo(10));
+            var inline = route.RuleSet.Single(source => source.Type == RuleSetType.Inline);
+            Assert.That(inline.Tag, Is.EqualTo(new[] { "service-ai-domains" }));
+            Assert.That(inline.Rules!.Single().Domain, Is.EqualTo(new[]
+            {
+                "cdn.workos.com", "forwarder.workos.com", "frontend-apps-multi-region.workos.com",
+                "images.workoscdn.com", "setup.workos.com", "workos.imgix.net"
+            }));
             Assert.That(dustinWinRuleSet.Tag, Is.EqualTo(DustinWinRuleSetTags));
             Assert.That(dustinWinRuleSet.Type, Is.EqualTo(RuleSetType.Remote));
             Assert.That(dustinWinRuleSet.Format, Is.EqualTo(RuleSetFormat.Binary));
@@ -308,9 +316,12 @@ public sealed class RouteProfileBuilderTests
                 ["spotify"] = MetaCubeXRuleSetUrlBase + "spotify.srs",
                 [RuleSetTags.Ads] = MetaCubeXRuleSetUrlBase + "category-ads-and-telemetry.srs",
                 ["google"] = MetaCubeXRuleSetUrlBase + "google.srs",
-                ["github"] = MetaCubeXRuleSetUrlBase + "github.srs"
+                ["github"] = MetaCubeXRuleSetUrlBase + "github.srs",
+                ["social"] = MetaCubeXRuleSetUrlBase + "category-social-media-!cn.srs",
+                ["reddit"] = MetaCubeXRuleSetUrlBase + "reddit.srs",
+                ["discord"] = MetaCubeXRuleSetUrlBase + "discord.srs"
             }));
-            Assert.That(route.RuleSet.All(ruleSet =>
+            Assert.That(route.RuleSet.Where(ruleSet => ruleSet != inline).All(ruleSet =>
                 ruleSet.Type == RuleSetType.Remote
                 && ruleSet.Format == RuleSetFormat.Binary
                 && ruleSet.UpdateInterval == "1d"), Is.True);
@@ -383,15 +394,26 @@ public sealed class RouteProfileBuilderTests
 
         int domesticDomainDirectIndex = FindRouteRuleIndex(route, "cn");
         int domesticIpDirectIndex = FindRouteRuleIndex(route, "cnip");
+        var processes = route.Rules.Where(rule => rule.ProcessName != null).ToArray();
+        if (platform == TargetPlatform.Windows)
+        {
+            var game = processes.Single();
+            Assert.That(game.ProcessName, Is.EqualTo(new[] { "Warframe.x64.exe" }));
+            Assert.That(game.Outbound, Is.EqualTo("🎮 GAMES"));
+            Assert.That(game.RuleSet, Is.Null);
+            Assert.That(route.Rules.IndexOf(game), Is.GreaterThan(route.Rules.FindIndex(rule => rule.IpIsPrivate == true))
+                .And.LessThan(FindRouteRuleIndex(route, "ai")));
+        }
+        else Assert.That(processes, Is.Empty);
         RouteRule[] serviceRoutes = BoxForgeProfile.Default.Services
             .Select(service => route.Rules.Single(rule => rule.Action == RouteRuleAction.Route
-                && rule.Outbound == service.Name))
+                && rule.Outbound == service.Name && rule.RuleSet != null))
             .ToArray();
 
         Assert.Multiple(() =>
         {
             Assert.That(route.Rules.Any(ContainsUdp443Condition), Is.False);
-            Assert.That(serviceRoutes.All(rule => rule.Port == null
+            Assert.That(serviceRoutes.Concat(processes).All(rule => rule.Port == null
                 && rule.Network == null && rule.Protocol == null), Is.True,
                 "Service routes must accept UDP 443 as well as other traffic.");
             Assert.That(route.Final, Is.EqualTo(SingboxTags.MainProxyGroup));
@@ -508,6 +530,7 @@ public sealed class RouteProfileBuilderTests
                 googleRouteIndex,
                 spotifyRouteIndex,
                 gamesRouteIndex,
+                FindRouteRuleIndex(route, "media"),
                 domesticDomainDirectIndex,
                 domesticIpDirectIndex
             },

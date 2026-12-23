@@ -15,14 +15,17 @@ Tailscale 阶段仅在对应平台启用 Tailscale 时生成规则；最终出�
 3. **`Tailscale`**（启用 Tailscale 时，在 `Ipv4OnlyGuard` 之后）：路由 endpoint 声明为首选的目标，优先于私网直连。
 4. **`Sniff`**（在 `Tailscale` 之后）：依次嗅探 TCP HTTP/TLS 与 UDP QUIC/STUN；TCP 跳过 FTP、SSH、备用 SMTP、MySQL、VNC 端口 21/22/2525/3306/5900，继续后续路由，8080/8443 仍嗅探。
 5. **`BlockStunAndDomains`**（在 `Sniff` 之后）：依次拒绝未命中[白名单](configuration.md#stun-白名单)的 UDP STUN、ads 和 `route.block` 自定义屏蔽域名。
-   Windows 内置白名单仅含星际战甲进程 `Warframe.x64.exe`，默认跟随 `🎮 GAMES` 组。
+   Windows 内置白名单仅含星际战甲进程 `Warframe.x64.exe`，默认使用 `Route`，私网直连，公网按进程跟随 `🎮 GAMES` 组。
    命中项通过 ads 和自定义阻断后，`Proxy` 或 `Direct` 在私网直连之前指定出口，`Route` 继续后续分流。
    `Proxy` 无可用代理目标时仍拒绝 STUN。
 6. **`PrivateDirect`**（在域名阻断之后）：直连私网地址；已有域名信息的私网目标也先执行广告和自定义域名阻断。
-7. **`PriorityServices`**（在 `PrivateDirect` 之后）：按列表顺序路由 `precedes_domestic_routes: true` 的服务；该字段默认 `true`，内置 AI、Google、GitHub、Spotify、Games 均在此阶段。
+7. **`PriorityServices`**（在 `PrivateDirect` 之后）：按列表顺序路由 `precedes_domestic_routes: true` 的服务；该字段默认 `true`，内置 AI、Google、GitHub、Spotify、Games、PREMIUM 均在此阶段。
 8. **`DomesticDirect`**（在 `PriorityServices` 之后）：依次按 cn、cnip 直连国内目标，TCP、UDP 的所有端口使用相同优先级。
 9. **`OtherServices`**（在 `DomesticDirect` 之后）：按列表顺序路由显式设置 `precedes_domestic_routes: false` 的服务；默认没有此阶段。
 10. **`FinalOutbound`**（在 `OtherServices` 之后）：未命中规则的流量使用 route.final 的 🚀 PROXIES；不额外生成 catch-all 规则。
+
+两个服务阶段各自先按服务顺序匹配进程，再按服务顺序匹配规则集和精确域名。
+Windows 默认将 `Warframe.x64.exe` 的普通公网流量交给 `🎮 GAMES`，进程识别失败时继续后续匹配。
 
 所有平台的直连规则统一使用 `DIRECT`，不生成额外的 L3 转发层。
 `route.tun.auto_redirect` 仅控制 TUN 的内核重定向实现，不改变路由顺序或匹配结果；
@@ -120,8 +123,8 @@ client DNS 依次分类：
    `dns-tailscale`，禁用 optimistic 缓存；`Ipv4Only` 下位于 AAAA 空答规则之后。
 3. `ads` 返回 `NXDOMAIN`，随后 `route.block` 的自定义域名阻断也返回 `NXDOMAIN`。
 4. `dns.local_domain_suffixes`（非空时）交给 `dns-local` 系统解析器。
-5. 从有效 profile 的 `route.services` 为每个服务生成独立 pool，先处理 `PrecedesDomesticRoutes` 为真的服务；
-   该字段默认 `true`，内置 AI、Google、GitHub、Spotify 和 Games 均通过自己的服务选择组解析，优先于 `cn`。
+5. 从有效 profile 的 `route.services` 仅为有规则集或精确域名的服务生成独立 pool，先处理 `PrecedesDomesticRoutes` 为真的服务；
+   该字段默认 `true`，内置 AI、Google、GitHub、Spotify、Games 和 PREMIUM 均通过自己的服务选择组解析，优先于 `cn`。
 6. `cn` 进入 DOMESTIC pool。
 7. 处理 `PrecedesDomesticRoutes` 为假的普通服务 pool；同时命中 `cn` 的域名已在前一步进入 DOMESTIC。
 8. 其余查询进入 GLOBAL pool。
@@ -137,7 +140,7 @@ DOMESTIC 的首选为直连 AliDNS `223.5.5.5`、备用为直连 AliDNS `223.6.6
 TLS 名称均为 `dns.alidns.com`；主备属于同一服务商，不提供跨服务商冗余。
 备用使用角色 `domestic_secondary` 和内部 tag `dns-direct-alidns-secondary`。
 GLOBAL 的首选为经主代理
-Cloudflare、备用为经主代理 Google。每个服务也使用 Cloudflare 和 Google，
+Cloudflare、备用为经主代理 Google。每个服务池也使用 Cloudflare 和 Google，
 但两者的连接出口均为该服务的选择组，跟随服务组的手动切换；选择 DIRECT 时 DNS 也直连。
 运行时手动切换出口不会自动刷新已有答案，旧答案仍可能在正常 TTL 内复用；
 重新生成时 DNS 段发生变化会更换持久缓存命名空间，详见[缓存身份](generated-config.md#dns-与持久化缓存)。

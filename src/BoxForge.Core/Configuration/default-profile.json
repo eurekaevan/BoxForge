@@ -34,9 +34,16 @@
           "taildrop_directory": "$USERPROFILE\\Downloads\\Taildrop"
         }
       },
+      "route": {
+        "services": {
+          "patch": [
+            { "id": "games", "process_name": { "append": ["Warframe.x64.exe"] } }
+          ]
+        }
+      },
       "privacy": {
         "stun_allow": {
-          "proxy_group": "games",
+          "outbound": "Route",
           "process_name": { "append": ["Warframe.x64.exe"] }
         }
       }
@@ -129,6 +136,14 @@
       {
         "id": "ai",
         "name": "🤖 AI",
+        "domain": [
+          "cdn.workos.com",
+          "forwarder.workos.com",
+          "frontend-apps-multi-region.workos.com",
+          "images.workoscdn.com",
+          "setup.workos.com",
+          "workos.imgix.net"
+        ],
         "default_region": "us",
         "rule_sets": [
           "ai"
@@ -170,12 +185,25 @@
           "games"
         ],
         "precedes_domestic_routes": true
+      },
+      {
+        "id": "premium",
+        "name": "🌐 PREMIUM",
+        "default_region": "us",
+        "rule_sets": [
+          "media",
+          "social",
+          "reddit",
+          "discord"
+        ],
+        "precedes_domestic_routes": true
       }
     ],
     "rule_sets": [
       {
         "tags": [
           "games",
+          "media",
           "cn",
           "cnip"
         ],
@@ -216,6 +244,27 @@
         ],
         "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/github.srs",
         "update_interval": "1d"
+      },
+      {
+        "tags": [
+          "social"
+        ],
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-social-media-!cn.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tags": [
+          "reddit"
+        ],
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/reddit.srs",
+        "update_interval": "1d"
+      },
+      {
+        "tags": [
+          "discord"
+        ],
+        "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/discord.srs",
+        "update_interval": "1d"
       }
     ],
     "main_default_region": "us",
@@ -252,7 +301,6 @@
     "block_stun": true,
     "stun_allow": {
       "outbound": "Proxy",
-      "proxy_group": null,
       "domain": [],
       "domain_suffix": [],
       "ip_cidr": [],

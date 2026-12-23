@@ -125,7 +125,7 @@ DNS 验证脚本读取真实生成的 DNS 规则，将上游替换为本地受�
 要求 `dns.timeout = 3s`；顺序模式的首选 evaluate 使用 `2s`。规则结构不匹配时在启动核心前报错。核心版本查询限时 10 秒，配置检查和证书生成各限时 30 秒。
 需要 Python 3 和 OpenSSL，本地 DoH 通过显式信任证书使用 HTTP/1.1，不能据此
 证明生产 DoH 的 HTTP/2、代理链路或 Gmail 实际性能。它覆盖地址/空答竞争、
-CNAME、附加区与错误地址族、非地址查询、分类隔离、GitHub/Spotify/Games
+CNAME、附加区与错误地址族、非地址查询、分类隔离、GitHub/Spotify/Games 及 PREMIUM 的四个规则集
 与 `cn` 重叠时的代理 DNS 优先和失败隔离、TTL/过期缓存和默认 3 秒
 负答等待；`DualStack` 还验证 AAAA 有效地址优先及其缓存边界。FakeIP 配置还验证
 合成地址、国内真实解析、RealIP 例外、非地址查询及缓存重启。

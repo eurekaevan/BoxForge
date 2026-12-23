@@ -20,13 +20,7 @@ internal static class ConfigurationPlanner
         bool apiEnabled = profile.Features.Api.Enabled;
         string defaultProxy = groups.Regions.FirstOrDefault(region => region.Name == groups.Main.Preferred)?.Preferred
             ?? groups.Main.Preferred;
-        string? stunProxy = null;
-        var allow = profile.Privacy.StunAllow;
-        bool hasStunAllow = profile.Privacy.BlockStun
-            && (!allow.Domain.IsEmpty || !allow.DomainSuffix.IsEmpty || !allow.IpCidr.IsEmpty || !allow.ProcessName.IsEmpty);
-        if (hasStunAllow && allow.Outbound == StunAllowOutbound.Proxy && defaultProxy != SingboxTags.DirectOutbound)
-            stunProxy = allow.ProxyGroup is { } id ? profile.Services.Single(service => service.Id == id).Name : defaultProxy;
-        var route = RouteProfileBuilder.Plan(profile, stunProxy);
+        var route = RouteProfileBuilder.Plan(profile, defaultProxy == SingboxTags.DirectOutbound ? null : defaultProxy);
         var clients = new List<HttpClientPlan>
         {
             new(HttpClientTags.RuleSetProxy, defaultProxy, route.DefaultDomainResolver)

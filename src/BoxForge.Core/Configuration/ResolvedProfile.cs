@@ -65,15 +65,7 @@ public sealed class ResolvedProfile
             if (!seenCidrs.Add(allow.IpCidr[i]))
                 throw new ProfileValidationException($"{stunPath}.ip_cidr[{i}]", "profile.privacy.stun_allow.ip_cidr: 不能包含重复 CIDR。");
         }
-        var seenProcesses = new HashSet<string>(StringComparer.Ordinal);
-        for (int i = 0; i < allow.ProcessName.Length; i++)
-        {
-            string name = allow.ProcessName[i];
-            if (name.Length == 0 || name != name.Trim() || name.Any(char.IsControl) || name.IndexOfAny(['/', '\\', '*', '?']) >= 0)
-                throw new ProfileValidationException($"{stunPath}.process_name[{i}]", "profile.privacy.stun_allow.process_name: 必须为不含路径和通配符的进程名。");
-            if (!seenProcesses.Add(name))
-                throw new ProfileValidationException($"{stunPath}.process_name[{i}]", "profile.privacy.stun_allow.process_name: 不能包含重复进程名。");
-        }
+        ValidateProcesses(allow.ProcessName, stunPath + ".process_name");
 
         var ruleSetTags = new HashSet<string>(StringComparer.Ordinal);
         for (int sourceIndex = 0; sourceIndex < data.Route.RuleSets.Length; sourceIndex++)
@@ -167,28 +159,41 @@ public sealed class ResolvedProfile
             if (service is null) throw new ProfileValidationException("profile.route.services", "profile.route.services: 元素必须为对象。");
             ValidateId(service.Id, serviceIds, servicePath + ".id");
             ReserveTag(service.Name, servicePath + ".name");
+            ValidateUniqueDomains(service.Domain, "profile." + servicePath + ".domain");
+            ValidateProcesses(service.ProcessName, "profile." + servicePath + ".process_name");
+            if (!service.HasDnsRules && service.ProcessName.IsEmpty)
+                throw new ProfileValidationException("profile." + servicePath, "profile.route.services: rule_sets、domain、process_name 至少一项非空。");
+            if (!service.Domain.IsEmpty)
+                ReserveTag(service.DomainTag, servicePath + ".domain");
             if (validateReferences && service.DefaultRegion is { } id && !ids.Contains(id))
                 throw new ProfileValidationException("profile." + servicePath + ".default_region", "profile.route.services.default_region: 引用了不存在的地区。");
-            if (service.RuleSets.IsDefaultOrEmpty || (validateReferences && service.RuleSets.Any(tag => !ruleSetTags.Contains(tag)))
+            if ((validateReferences && service.RuleSets.Any(tag => !ruleSetTags.Contains(tag)))
                 || service.RuleSets.Distinct(StringComparer.Ordinal).Count() != service.RuleSets.Length)
-                throw new ProfileValidationException("profile." + servicePath + ".rule_sets", "profile.route.services.rule_sets: 必须为非空、不重复且全部引用已声明 rule-set 的数组。");
+                throw new ProfileValidationException("profile." + servicePath + ".rule_sets", "profile.route.services.rule_sets: 必须为不重复且全部引用已声明 rule-set 的数组。");
             if (validateReferences && service.RuleSets.Contains(RuleSetTags.CnIp))
                 throw new ProfileValidationException("profile." + servicePath + ".rule_sets",
                     "profile.route.services.rule_sets: cnip 为 IP 专用规则集，不能用于服务 DNS 查询前分类。");
-        }
-        for (int index = 0; index < data.Route.Services.Length; index++)
-        {
-            var service = data.Route.Services[index];
-            string servicePath = $"route.services[{index}]";
+
+            if (!service.HasDnsRules) continue;
             ReserveTag(SingboxTags.ServiceDns(service.Id, "cloudflare"), servicePath + ".id");
             ReserveTag(SingboxTags.ServiceDns(service.Id, "google"), servicePath + ".id");
             foreach (string suffix in new[] { "primary", "secondary", "primary-a", "secondary-a", "primary-aaaa", "secondary-aaaa" })
                 ReserveTag($"response-service-{service.Id}-{suffix}", servicePath + ".id");
         }
-        if (validateReferences && allow.ProxyGroup is { } proxyGroup && !serviceIds.Contains(proxyGroup))
-            throw new ProfileValidationException(stunPath + ".proxy_group",
-                "profile.privacy.stun_allow.proxy_group: 必须为已声明的服务 ID 或 null。");
         return (regions.ToImmutable(), reservedTags.ToImmutableHashSet(StringComparer.Ordinal));
+
+        static void ValidateProcesses(ImmutableArray<string> names, string path)
+        {
+            var seenProcesses = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < names.Length; i++)
+            {
+                string name = names[i];
+                if (string.IsNullOrEmpty(name) || name != name.Trim() || name.Any(char.IsControl) || name.IndexOfAny(['/', '\\', '*', '?']) >= 0)
+                    throw new ProfileValidationException($"{path}[{i}]", $"{path}: 必须为不含路径和通配符的进程名。");
+                if (!seenProcesses.Add(name))
+                    throw new ProfileValidationException($"{path}[{i}]", $"{path}: 不能包含重复进程名。");
+            }
+        }
 
         void ReserveTag(string tag, string field)
         {

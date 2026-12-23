@@ -40,7 +40,8 @@ public enum RouteLogicalMode
 [JsonConverter(typeof(JsonStringEnumConverter<RuleSetType>))]
 public enum RuleSetType
 {
-    [JsonStringEnumMemberName("remote")] Remote
+    [JsonStringEnumMemberName("remote")] Remote,
+    [JsonStringEnumMemberName("inline")] Inline
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RuleSetFormat>))]

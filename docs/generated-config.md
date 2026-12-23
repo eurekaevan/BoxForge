@@ -115,10 +115,10 @@ Tailscale；未命中的私网地址仍按原策略走 DIRECT。
   Tailscale split DNS 也禁用 optimistic 过期缓存。
 - `experimental.cache_file` 使用 `cache.db`，并通过 `store_dns` 持久化 DNS 缓存；
   `FakeIp` 模式同时设置 `store_fakeip`，`RealIp` 模式省略该字段。
-- `cache_id` 是配置名、平台小写标识与生成 DNS 模型的结构化 JSON 经 UTF-8 编码后的 SHA-256，输出 64 位小写十六进制。
+- `cache_id` 是配置名、平台小写标识、生成的 DNS 模型和服务内嵌域名规则集的结构化 JSON 经 UTF-8 编码后的 SHA-256，输出 64 位小写十六进制。
   配置名保留原样：CLI 使用输入文件名去掉扩展名；
   平台标识为 `android`、`linux`、`windows`。
-  同名、同平台且 DNS 配置相同时稳定复用缓存，节点增减、排序、改名或元数据变化均不改变缓存身份；
+  同名、同平台且 DNS 配置和服务补充域名相同时稳定复用缓存，节点增减、排序、改名或元数据变化均不改变缓存身份；
   不同平台隔离。配置改名会更换身份，不同目录中的同名配置仍共享身份。
   更换 DNS 地址、TLS 名称、出口绑定、解析策略、`dns.address_mode`、FakeIP 地址池
   或 RealIP 例外域名会切换命名空间，不再复用旧 DNS 答案。
@@ -190,16 +190,17 @@ Tailscale；未命中的私网地址仍按原策略走 DIRECT。
   `DIRECT`，rule-set 下载也不会随之改走直连。下载域名仍由
   所选控制面解析器直连解析，以免代理 DNS 成为冷启动依赖；
   `Ipv4Only` 设置 `ipv4_only`，`DualStack` 不强制解析地址族。
-- 规则集来源与内部 tag 的映射如下；代码中的 DNS/route 引用只使用内部 tag，
-  不依赖上游文件名。八个 tag 均唯一声明，默认按 `1d` 更新；可通过
+- 服务的补充域名生成内嵌规则集（默认仅 `service-ai-domains`），由 DNS 与路由共用，无需下载。
+- 远程规则集来源与内部 tag 的映射如下；代码中的 DNS/route 引用只使用内部 tag，
+  不依赖上游文件名。十二个远程 tag 均唯一声明，默认按 `1d` 更新；可通过
   [profile 显式数组操作](configuration.md#数组操作)替换完整来源实体，不自动拆分批量来源。
   URL 模板展开与更新时长归一化仅用于目标发射；profile 快照保留原始配置值，
   完整值叠加和 `remove` 按原始 URL、时长文本匹配，不按生成后的值匹配。
 
   | 来源 | 内部 tag → 文件名 | URL 基础路径 |
   | --- | --- | --- |
-  | DustinWin release | `games→games.srs`、`cn→cn.srs`、`cnip→cnip.srs` | `https://github.com/DustinWin/ruleset_geodata/releases/download/sing-box-ruleset/` |
-  | MetaCubeX `sing` 分支 | `ai→category-ai-!cn.srs`、`spotify→spotify.srs`、`ads→category-ads-and-telemetry.srs`、`google→google.srs`、`github→github.srs` | `https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/` |
+  | DustinWin release | `games→games.srs`、`media→media.srs`、`cn→cn.srs`、`cnip→cnip.srs` | `https://github.com/DustinWin/ruleset_geodata/releases/download/sing-box-ruleset/` |
+  | MetaCubeX `sing` 分支 | `ai→category-ai-!cn.srs`、`spotify→spotify.srs`、`ads→category-ads-and-telemetry.srs`、`google→google.srs`、`github→github.srs`、`social→category-social-media-!cn.srs`、`reddit→reddit.srs`、`discord→discord.srs` | `https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/` |
 
   DustinWin 同名文件共用 `{tag}.srs` 模板；MetaCubeX 的文件逐项声明。
   AI 使用 MetaCubeX 的国外 AI 分类，Spotify 使用其明确域名集合；不额外叠加
@@ -397,7 +398,7 @@ origin 被限制为同端口的 `127.0.0.1` 与 `localhost`，
 ## 节点与分组
 
 - 同一地区至少命中两个节点时，同时生成地区 selector 和对应的地区 AUTO：
-  `🇺🇸 US AUTO`、`🇯🇵 JP AUTO`、`🇭🇰 HK AUTO`、`🇸🇬 SG AUTO`。
+  `🇺🇸 US AUTO`、`🇯🇵 JP AUTO`、`🇭🇰 HK AUTO`、`🇸🇬 SG AUTO`、`🏠 ISP AUTO`。
   地区 AUTO 只测试该地区真实节点；地区 selector 保留逐节点人工选择，并默认
   选择自己的 AUTO。
 - 地区 URLTest 显式设置探测 URL `https://www.gstatic.com/generate_204`、
@@ -409,13 +410,14 @@ origin 被限制为同端口的 `127.0.0.1` 与 `localhost`，
   选择能力，不生成跨地区的全局 URLTest。默认选择 `route.main_default_region`
   对应的地区组（内置为 `🇺🇸 US`）；该地区仅有一个节点时直接选择该节点。
   该地区没有节点时，依次回退到首个已生成地区组、首个真实节点和 `DIRECT`。
-- AI、Google、GitHub 和 Spotify 服务组在美国地区组存在时默认选择它；
-  Games 在香港地区组存在时默认选择它。偏好地区仅有一个 leaf 时直接选择该节点，
+- AI、Google、GitHub、Spotify 和 PREMIUM 服务组在美国地区组存在时默认选择它；
+  Games 优先选择香港。偏好地区仅有一个 leaf 时直接选择该节点，
   零个 leaf 才回退主代理组；偏好定义仅来自 `route.services`。
   Service selector 不直接引用地区 AUTO，而由地区 selector 默认到 AUTO。
   单个 US 与多个 JP 并存时，主组和偏好 US 的服务均默认选择 US 节点。
 - `precedes_domestic_routes` 默认 `true`，所有内置服务均先于国内路由；显式设为 `false` 才移到国内路由之后。
-  服务同时生成查询前 DNS 分类，禁止引用内置 IP 专用 `cnip`，包括与其他 tag 混用；自定义集内容仍需由核心加载检查。
+  每个阶段先匹配进程，再匹配域名和规则集。Windows 默认将 `Warframe.x64.exe` 路由到 Games。
+  纯进程组不创建 DNS 池。服务域名和规则集同时生成查询前 DNS 分类，禁止引用内置 IP 专用 `cnip`，包括与其他 tag 混用；自定义集内容仍需由核心加载检查。
   `ads` 仍可引用，但广告 DNS NXDOMAIN 和路由拒绝先于任何服务，不能通过服务声明绕过。
   DNS 同步按优先服务池 → DOMESTIC（`cn` 域名）→ 普通服务池 → GLOBAL 排列，服务阶段各自保留列表顺序。
   DNS 查询前无法确定仅按 `cnip` 匹配的目标 IP 归属，因此不保证 DNS 查询出口总与业务出口相同。
