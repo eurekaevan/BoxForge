@@ -287,7 +287,7 @@ public sealed class BoxForgeEngineTests
             request = request with { Platforms = [TargetPlatform.Linux] };
         }
         var expected = Assert.Throws<ProfileValidationException>(() => host.Resolve(request.Platforms.Single(), overlay));
-        var actual = Assert.ThrowsAsync<ProfileValidationException>(async () => await engine.ConvertAsync(request));
+        var actual = await Assert.ThrowsAsync<ProfileValidationException>(() => engine.ConvertAsync(request));
         Assert.That(actual!.Diagnostics, Is.EqualTo(expected!.Diagnostics));
     }
 
@@ -420,7 +420,7 @@ public sealed class BoxForgeEngineTests
     [TestCase("ipv4-prefer")]
     [TestCase("ipv6-prefer")]
     [TestCase("null")]
-    public void UnsupportedSourceAddressFamiliesStillRejectEveryProtocol(string sourceFamily)
+    public async Task UnsupportedSourceAddressFamiliesStillRejectEveryProtocol(string sourceFamily)
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
@@ -429,7 +429,7 @@ public sealed class BoxForgeEngineTests
             var request = new ConversionRequest("unsupported-family",
                 AddressFamilyYaml(protocol, ("unsafe", sourceFamily)), [TargetPlatform.Linux])
             { Profile = AddressFamilyProfile(AddressFamilyPolicy.DualStack) };
-            var error = Assert.ThrowsAsync<BoxForgeConversionException>(async () => await engine.ConvertAsync(request));
+            var error = await Assert.ThrowsAsync<BoxForgeConversionException>(() => engine.ConvertAsync(request));
             Assert.That(error!.InnerException, Is.TypeOf<NodeParseException>());
             Assert.That(error.InnerException!.Message, Does.Contain("ip-version").And.Contain("unsafe"), protocol);
         }
@@ -438,12 +438,12 @@ public sealed class BoxForgeEngineTests
     [TestCase("metadata: &loop {next: *loop}")]
     [TestCase("metadata: &loop [*loop]")]
     [TestCase("metadata: &one {next: &two {next: *one}}")]
-    public void RejectsCyclicYamlGraphsAsConversionFailures(string metadata)
+    public async Task RejectsCyclicYamlGraphsAsConversionFailures(string metadata)
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
-        var error = Assert.ThrowsAsync<BoxForgeConversionException>(async () =>
-            await engine.ConvertAsync(new ConversionRequest("cycle", ValidYaml + "\n    " + metadata,
+        var error = await Assert.ThrowsAsync<BoxForgeConversionException>(() =>
+            engine.ConvertAsync(new ConversionRequest("cycle", ValidYaml + "\n    " + metadata,
                 [TargetPlatform.Android])));
         Assert.That(error!.InnerException, Is.TypeOf<NodeParseException>());
         Assert.That(error.InnerException!.Message, Does.Contain("循环引用"));
@@ -495,17 +495,17 @@ public sealed class BoxForgeEngineTests
     }
 
     [Test]
-    public void RejectsExcessiveYamlNestingWithoutTerminatingTheProcess()
+    public async Task RejectsExcessiveYamlNestingWithoutTerminatingTheProcess()
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
         string yaml = ValidYaml + "\n    metadata: " + new string('[', 80) + "x" + new string(']', 80);
-        Assert.ThrowsAsync<BoxForgeConversionException>(async () =>
-            await engine.ConvertAsync(new ConversionRequest("deep", yaml, [TargetPlatform.Android])));
+        await Assert.ThrowsAsync<BoxForgeConversionException>(() =>
+            engine.ConvertAsync(new ConversionRequest("deep", yaml, [TargetPlatform.Android])));
     }
 
     [Test]
-    public void StrictGenerationRejectsUnsupportedTransportBeforeBuildingArtifacts()
+    public async Task StrictGenerationRejectsUnsupportedTransportBeforeBuildingArtifacts()
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
@@ -519,8 +519,8 @@ public sealed class BoxForgeEngineTests
                 network: xhttp
             """;
 
-        BoxForgeConversionException? error = Assert.ThrowsAsync<BoxForgeConversionException>(
-            async () => await engine.ConvertAsync(new ConversionRequest(
+        BoxForgeConversionException? error = await Assert.ThrowsAsync<BoxForgeConversionException>(
+            () => engine.ConvertAsync(new ConversionRequest(
                 "unsafe", yaml, [TargetPlatform.Android, TargetPlatform.Linux])));
 
         Assert.Multiple(() =>
@@ -636,12 +636,12 @@ public sealed class BoxForgeEngineTests
     }
 
     [Test]
-    public void RejectsEmptyName()
+    public async Task RejectsEmptyName()
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
 
-        Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
+        await Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
             new ConversionRequest(
                 " ",
                 ValidYaml,
@@ -649,12 +649,12 @@ public sealed class BoxForgeEngineTests
     }
 
     [Test]
-    public void RejectsEmptyYaml()
+    public async Task RejectsEmptyYaml()
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
 
-        Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
+        await Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
             new ConversionRequest(
                 "empty-yaml",
                 " ",
@@ -662,52 +662,52 @@ public sealed class BoxForgeEngineTests
     }
 
     [Test]
-    public void RejectsEmptyPlatformList()
+    public async Task RejectsEmptyPlatformList()
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
 
-        Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
+        await Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
             new ConversionRequest("empty-platforms", ValidYaml, [])));
     }
 
     [TestCase(AddressFamilyPolicy.DualStack, "ipv4")]
     [TestCase(AddressFamilyPolicy.DualStack, null)]
-    public void DuplicateNodeNamesRetainTheTargetValidationErrorContract(AddressFamilyPolicy family, string? secondFamily)
+    public async Task DuplicateNodeNamesRetainTheTargetValidationErrorContract(AddressFamilyPolicy family, string? secondFamily)
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
         var request = new ConversionRequest("duplicates",
             AddressFamilyYaml("trojan", ("duplicate", "ipv4"), ("duplicate", secondFamily)), [TargetPlatform.Linux])
         { Profile = AddressFamilyProfile(family) };
-        var error = Assert.ThrowsAsync<BoxForgePlatformConversionException>(async () => await engine.ConvertAsync(request));
+        var error = await Assert.ThrowsAsync<BoxForgePlatformConversionException>(() => engine.ConvertAsync(request));
         Assert.That(error!.Platform, Is.EqualTo(TargetPlatform.Linux));
         Assert.That(error.InnerException, Is.TypeOf<ConfigValidationException>());
         Assert.That(((ConfigValidationException)error.InnerException!).Diagnostics,
-            Has.Some.Matches<ConfigDiagnostic>(diagnostic => diagnostic.Code == "SB009" && diagnostic.Message == "标签重复。"));
+            Has.Some.Matches<ConfigDiagnostic>(diagnostic => diagnostic is { Code: "SB009", Message: "标签重复。" }));
     }
 
     [Test]
-    public void TargetDiagnosticsDoNotEchoSensitiveDuplicateNodeNames()
+    public async Task TargetDiagnosticsDoNotEchoSensitiveDuplicateNodeNames()
     {
         const string sensitiveName = "sensitive-credential\n]name";
         string quoted = JsonSerializer.Serialize(sensitiveName);
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
-        var error = Assert.ThrowsAsync<BoxForgePlatformConversionException>(async () => await engine.ConvertAsync(
-            new ConversionRequest("safe-target", AddressFamilyYaml("trojan", (quoted, "ipv4"), (quoted, "ipv4")), [TargetPlatform.Linux])))!;
-        Assert.That(error.Diagnostics, Has.Some.Matches<ConfigDiagnostic>(item => item.Code == "SB009" && item.Message == "标签重复。"));
+        var error = (await Assert.ThrowsAsync<BoxForgePlatformConversionException>(() => engine.ConvertAsync(
+            new ConversionRequest("safe-target", AddressFamilyYaml("trojan", (quoted, "ipv4"), (quoted, "ipv4")), [TargetPlatform.Linux]))))!;
+        Assert.That(error.Diagnostics, Has.Some.Matches<ConfigDiagnostic>(item => item is { Code: "SB009", Message: "标签重复。" }));
         Assert.That(JsonSerializer.Serialize(error.Diagnostics), Does.Not.Contain("sensitive"));
         Assert.That(error.Diagnostics.Select(item => item.Path), Is.All.Not.Contains("name"));
     }
 
     [Test]
-    public void RejectsDuplicatePlatforms()
+    public async Task RejectsDuplicatePlatforms()
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
 
-        Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
+        await Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
             new ConversionRequest(
                 "duplicates",
                 ValidYaml,
@@ -715,12 +715,12 @@ public sealed class BoxForgeEngineTests
     }
 
     [Test]
-    public void RejectsUndefinedPlatform()
+    public async Task RejectsUndefinedPlatform()
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
 
-        Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
+        await Assert.ThrowsAsync<ArgumentException>(() => engine.ConvertAsync(
             new ConversionRequest(
                 "undefined",
                 ValidYaml,
@@ -731,34 +731,34 @@ public sealed class BoxForgeEngineTests
     [TestCase("proxies:\n  - name: sensitive-name\n    type: sensitive-type", "SRC002", "source.proxies[0].type")]
     [TestCase("proxies:\n  - name: sensitive-name\n    type: hysteria2\n    server: node.example.com\n    password: test-only\n    port: sensitive-invalid\n    ports: 443,8443-8444", "SRC002", "source.proxies[0].port")]
     [TestCase("proxies:\n  - name: sensitive-name\n    type: hysteria2\n    server: node.example.com\n    password: test-only\n    port: 99999\n    ports: 443,8443-8444", "SRC002", "source.proxies[0].port")]
-    public void ConversionErrorsExposeSafeDiagnosticsWithoutChangingTheirCategory(string yaml, string code, string path)
+    public async Task ConversionErrorsExposeSafeDiagnosticsWithoutChangingTheirCategory(string yaml, string code, string path)
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
-        var error = Assert.ThrowsAsync<BoxForgeConversionException>(async () => await engine.ConvertAsync(
-            new ConversionRequest("diagnostics", yaml, [TargetPlatform.Linux])))!;
+        var error = (await Assert.ThrowsAsync<BoxForgeConversionException>(() => engine.ConvertAsync(
+            new ConversionRequest("diagnostics", yaml, [TargetPlatform.Linux]))))!;
         Assert.That(error.Diagnostics.Select(item => (item.Code, item.Path)), Is.EqualTo(new[] { (code, path) }));
         Assert.That(JsonSerializer.Serialize(error.Diagnostics), Does.Not.Contain("sensitive"));
     }
 
     [Test]
-    public void WrapsInvalidYamlInStableConversionException()
+    public async Task WrapsInvalidYamlInStableConversionException()
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
 
         BoxForgeConversionException? exception =
-            Assert.ThrowsAsync<BoxForgeConversionException>(async () =>
-                await engine.ConvertAsync(new ConversionRequest(
-                "invalid-yaml",
-                "proxies:\n  - name: [",
-                [TargetPlatform.Android])));
+            await Assert.ThrowsAsync<BoxForgeConversionException>(() =>
+                engine.ConvertAsync(new ConversionRequest(
+                    "invalid-yaml",
+                    "proxies:\n  - name: [",
+                    [TargetPlatform.Android])));
 
         Assert.That(exception!.InnerException, Is.Not.Null);
     }
 
     [Test]
-    public void RejectsDuplicateYamlKeys()
+    public async Task RejectsDuplicateYamlKeys()
     {
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
@@ -774,8 +774,8 @@ public sealed class BoxForgeEngineTests
             """;
 
         BoxForgeConversionException? exception =
-            Assert.ThrowsAsync<BoxForgeConversionException>(async () =>
-                await engine.ConvertAsync(new ConversionRequest(
+            await Assert.ThrowsAsync<BoxForgeConversionException>(() =>
+                engine.ConvertAsync(new ConversionRequest(
                     "duplicate-key",
                     yaml,
                     [TargetPlatform.Android])));
@@ -788,7 +788,7 @@ public sealed class BoxForgeEngineTests
     [TestCase(TargetPlatform.Linux, false, false)]
     [TestCase(TargetPlatform.Linux, false, true)]
     [TestCase(TargetPlatform.Linux, true, false)]
-    public void PlatformReservedNamesAlwaysReportTheConflictingPlatformAfterOneSourceParse(
+    public async Task PlatformReservedNamesAlwaysReportTheConflictingPlatformAfterOneSourceParse(
         TargetPlatform conflictingPlatform, bool singlePlatform, bool reversedOrder)
     {
         var parser = new CountingParser();
@@ -809,7 +809,7 @@ public sealed class BoxForgeEngineTests
             : reversedOrder ? [TargetPlatform.Windows, TargetPlatform.Linux, TargetPlatform.Android]
             : [TargetPlatform.Android, TargetPlatform.Linux, TargetPlatform.Windows];
         var request = new ConversionRequest("platform-name-binding", ValidYaml, platforms) { Profile = overlay };
-        var error = Assert.ThrowsAsync<BoxForgePlatformConversionException>(async () => await engine.ConvertAsync(request));
+        var error = await Assert.ThrowsAsync<BoxForgePlatformConversionException>(() => engine.ConvertAsync(request));
         Assert.Multiple(() =>
         {
             Assert.That(parser.Calls, Is.EqualTo(1));
@@ -826,7 +826,7 @@ public sealed class BoxForgeEngineTests
     }
 
     [Test]
-    public void PlatformFailureDoesNotReturnPartialBundle()
+    public async Task PlatformFailureDoesNotReturnPartialBundle()
     {
         RecordingConfigBuilder? recordingBuilder = null;
         using ServiceProvider provider = CreateProvider(_ =>
@@ -837,7 +837,7 @@ public sealed class BoxForgeEngineTests
         ConversionBundle? bundle = null;
 
         BoxForgePlatformConversionException? exception =
-            Assert.ThrowsAsync<BoxForgePlatformConversionException>(async () =>
+            await Assert.ThrowsAsync<BoxForgePlatformConversionException>(async () =>
             bundle = await engine.ConvertAsync(new ConversionRequest(
                 "failure",
                 ValidYaml,
@@ -867,16 +867,16 @@ public sealed class BoxForgeEngineTests
     }
 
     [Test]
-    public void PlanFailurePreservesStructuredDiagnosticsAndStopsPlatformGeneration()
+    public async Task PlanFailurePreservesStructuredDiagnosticsAndStopsPlatformGeneration()
     {
         InvalidPlanConfigBuilder? recording = null;
         using ServiceProvider provider = CreateProvider(_ =>
             recording = new InvalidPlanConfigBuilder(new SingboxConfigBuilder()));
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
         ConversionBundle? bundle = null;
-        var error = Assert.ThrowsAsync<BoxForgePlatformConversionException>(async () =>
+        var error = (await Assert.ThrowsAsync<BoxForgePlatformConversionException>(async () =>
             bundle = await engine.ConvertAsync(new ConversionRequest("plan-failure", ValidYaml,
-                [TargetPlatform.Android, TargetPlatform.Linux, TargetPlatform.Windows])))!;
+                [TargetPlatform.Android, TargetPlatform.Linux, TargetPlatform.Windows]))))!;
         Assert.That(error.InnerException, Is.TypeOf<ConfigValidationException>());
         var diagnostics = ((ConfigValidationException)error.InnerException!).Diagnostics;
         Assert.Multiple(() =>
@@ -894,13 +894,13 @@ public sealed class BoxForgeEngineTests
 
     [TestCase("proxies: null", "proxies")]
     [TestCase("proxies: [null]", "proxies[0]")]
-    public void RejectsNullProxyStructuresWithNodeDiagnostics(string yaml, string location)
+    public async Task RejectsNullProxyStructuresWithNodeDiagnostics(string yaml, string location)
     {
         var error = Assert.Throws<NodeParseException>(() => new ClashParser().Parse(yaml));
         Assert.That(error!.Message, Does.Contain(location).And.Contain("null"));
         using ServiceProvider provider = CreateProvider();
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
-        var wrapped = Assert.ThrowsAsync<BoxForgeConversionException>(() => engine.ConvertAsync(
+        var wrapped = await Assert.ThrowsAsync<BoxForgeConversionException>(() => engine.ConvertAsync(
             new ConversionRequest("invalid", yaml, [TargetPlatform.Android])));
         Assert.That(wrapped!.InnerException, Is.TypeOf<NodeParseException>());
     }

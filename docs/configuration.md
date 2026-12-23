@@ -46,7 +46,7 @@ Core 的 profile 错误使用 `ProfileValidationException`（直接继承 `Excep
 | `route.block.domain` | `[]` | — |
 | `route.block.domain_suffix` | `["mcdn.bilivideo.cn","mcdn.bilivideo.com","szbdyd.com","mountaintoys.cn"]` | — |
 | `route.block.domain_wildcard` | `["*pcdn*.biliapi.net"]` | — |
-| `route.regions` | 5 项（见内置 profile） | — |
+| `route.regions` | 4 项（见内置 profile） | — |
 | `route.services` | 6 项（见内置 profile） | Windows: `{"patch":[{"id":"games","process_name":{"append":["Warframe.x64.exe"]}}]}` |
 | `route.rule_sets` | 9 项（见内置 profile） | — |
 | `route.main_default_region` | `"us"` | — |
@@ -305,7 +305,7 @@ dotnet run --project src/BoxForge.Cli -- generate --platform Linux
 ## 地区 profile
 
 `route.regions` 的完整实体为 `id`、`display_name`、`pattern`。
-默认 ID 为 `us`、`jp`、`hk`、`sg`、`isp`；ID 区分大小写，为以小写字母开头的
+默认 ID 为 `us`、`jp`、`hk`、`sg`；ID 区分大小写，为以小写字母开头的
 1～32 位小写字母、数字或连字符。追加地区示例：
 
 ```json
@@ -360,7 +360,7 @@ DNS 和路由均先匹配 AI、Google、GitHub、Spotify、GAMES，再匹配 PRE
 服务 `premium` 的 `default_region` 默认为 `us`。有多个美国节点时默认选择 `🇺🇸 US`，
 只有一个时直接选择该节点，没有时跟随 `🚀 PROXIES`。
 节点可以同时匹配多个分类，例如 `US ISP 01` 也会进入美国候选列表。
-已自行追加 `isp` 或 `premium` 的 profile 应改用 `patch`。
+默认不创建 ISP 分组。需要时可通过 `route.regions.append` 添加。已自行追加 `premium` 的 profile 应改用 `patch`。
 
 ### 按进程分流
 
@@ -542,8 +542,8 @@ kebab-case，并按对象用途区分。默认地区组如下，地区覆盖可�
 | 类型 | 固定 tag |
 | --- | --- |
 | 主 selector | `🚀 PROXIES` |
-| 地区 selector | `🇺🇸 US`、`🇯🇵 JP`、`🇭🇰 HK`、`🇸🇬 SG`、`🏠 ISP` |
-| 地区 URLTest | `🇺🇸 US AUTO`、`🇯🇵 JP AUTO`、`🇭🇰 HK AUTO`、`🇸🇬 SG AUTO`、`🏠 ISP AUTO` |
+| 地区 selector | `🇺🇸 US`、`🇯🇵 JP`、`🇭🇰 HK`、`🇸🇬 SG` |
+| 地区 URLTest | `🇺🇸 US AUTO`、`🇯🇵 JP AUTO`、`🇭🇰 HK AUTO`、`🇸🇬 SG AUTO` |
 | 服务 selector | `🤖 AI`、`🔎 Google`、`🐙 GitHub`、`🎵 Spotify`、`🎮 GAMES`、`🌐 PREMIUM` |
 | 直连 outbound | `DIRECT` |
 

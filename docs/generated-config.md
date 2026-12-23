@@ -398,7 +398,7 @@ origin 被限制为同端口的 `127.0.0.1` 与 `localhost`，
 ## 节点与分组
 
 - 同一地区至少命中两个节点时，同时生成地区 selector 和对应的地区 AUTO：
-  `🇺🇸 US AUTO`、`🇯🇵 JP AUTO`、`🇭🇰 HK AUTO`、`🇸🇬 SG AUTO`、`🏠 ISP AUTO`。
+  `🇺🇸 US AUTO`、`🇯🇵 JP AUTO`、`🇭🇰 HK AUTO`、`🇸🇬 SG AUTO`。
   地区 AUTO 只测试该地区真实节点；地区 selector 保留逐节点人工选择，并默认
   选择自己的 AUTO。
 - 地区 URLTest 显式设置探测 URL `https://www.gstatic.com/generate_204`、

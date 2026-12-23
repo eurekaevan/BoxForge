@@ -493,11 +493,11 @@ public sealed class ProfilePlannerTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(plan.RegionOutbounds, Has.Count.EqualTo(5));
-            Assert.That(plan.RegionAutoOutbounds, Has.Count.EqualTo(5));
+            Assert.That(plan.RegionOutbounds, Has.Count.EqualTo(4));
+            Assert.That(plan.RegionAutoOutbounds, Has.Count.EqualTo(4));
             Assert.That(
                 plan.RegionOutbounds.Select(outbound => outbound.Tag),
-                Is.EqualTo(new[] { "🇺🇸 US", "🇯🇵 JP", "🇭🇰 HK", "🇸🇬 SG", "🏠 ISP" }));
+                Is.EqualTo(new[] { "🇺🇸 US", "🇯🇵 JP", "🇭🇰 HK", "🇸🇬 SG" }));
             Assert.That(
                 plan.RegionAutoOutbounds.Select(outbound => outbound.Tag),
                 Is.EqualTo(new[]
@@ -505,8 +505,7 @@ public sealed class ProfilePlannerTests
                     "🇺🇸 US AUTO",
                     "🇯🇵 JP AUTO",
                     "🇭🇰 HK AUTO",
-                    "🇸🇬 SG AUTO",
-                    "🏠 ISP AUTO"
+                    "🇸🇬 SG AUTO"
                 }));
             Assert.That(plan.MainOutbound.Default, Is.EqualTo(unitedStates));
             Assert.That(
@@ -526,7 +525,7 @@ public sealed class ProfilePlannerTests
                 Assert.That(region.Outbounds.Skip(1), Is.EqualTo(auto.Outbounds));
                 Assert.That(
                     auto.Outbounds,
-                    Is.All.Matches<string>(leafTags.Contains));
+                    Is.SubsetOf(leafTags));
                 Assert.That(auto.Outbounds, Has.Count.GreaterThanOrEqualTo(2));
                 Assert.That(auto.InterruptExistConnections, Is.False);
             });

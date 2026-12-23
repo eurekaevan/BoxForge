@@ -316,7 +316,7 @@ public sealed class LocalGenerationWorkflowTests
     [TestCase("..")]
     [TestCase("../output-other")]
     [TestCase("absolute")]
-    public void TransactionRejectsEscapingPathsBeforeWriting(string configName)
+    public async Task TransactionRejectsEscapingPathsBeforeWriting(string configName)
     {
         string outputDirectory = CreateDirectory("output");
         using var transaction = new OutputTransaction(outputDirectory, NullLogger<LocalGenerationWorkflow>.Instance);
@@ -336,7 +336,7 @@ public sealed class LocalGenerationWorkflowTests
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(externalFile)!);
         File.WriteAllText(externalFile, "preserve-external");
 
-        Assert.ThrowsAsync<InvalidOperationException>(() => transaction.StageAsync(
+        await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.StageAsync(
             unsafeName, new ConversionArtifact(TargetPlatform.Android, "new", "unused"), CancellationToken.None));
 
         Assert.Multiple(() =>
@@ -359,7 +359,7 @@ public sealed class LocalGenerationWorkflowTests
                 new ConversionArtifact(TargetPlatform.Android, "new", "unused"), CancellationToken.None), Is.True);
             Assert.That(Directory.Exists(parent), Is.False);
             if (cancelCommit)
-                Assert.ThrowsAsync<OperationCanceledException>(() => transaction.CommitAsync(new CancellationToken(true)));
+                await Assert.ThrowsAsync<OperationCanceledException>(() => transaction.CommitAsync(new CancellationToken(true)));
         }
         Assert.That(Directory.Exists(parent), Is.False);
     }
@@ -725,7 +725,7 @@ public sealed class LocalGenerationWorkflowTests
                 [new ConversionArtifact(TargetPlatform.Android, "new", new string('a', 64))]);
         });
 
-        Assert.CatchAsync<OperationCanceledException>(() => CreateWorkflow(engine).GenerateAsync(
+        await Assert.CatchAsync<OperationCanceledException>(() => CreateWorkflow(engine).GenerateAsync(
             new LocalGenerationRequest(inputDirectory, outputDirectory, [TargetPlatform.Android]), cancellation.Token));
 
         Assert.Multiple(() =>
@@ -815,7 +815,7 @@ public sealed class LocalGenerationWorkflowTests
 
         if (restorationFails)
         {
-            var error = Assert.ThrowsAsync<AggregateException>(() => transaction.CommitAsync());
+            var error = await Assert.ThrowsAsync<AggregateException>(() => transaction.CommitAsync());
             Assert.Multiple(() =>
             {
                 Assert.That(error!.InnerExceptions, Is.EqualTo(new Exception[] { publishError, restoreError }));
@@ -826,7 +826,7 @@ public sealed class LocalGenerationWorkflowTests
         }
         else
         {
-            Assert.That(Assert.ThrowsAsync<IOException>(() => transaction.CommitAsync()),
+            Assert.That(await Assert.ThrowsAsync<IOException>(() => transaction.CommitAsync()),
                 Is.SameAs(publishError));
             Assert.That(File.ReadAllText(System.IO.Path.Combine(output, "old.txt")), Is.EqualTo("old"));
             Assert.That(Directory.Exists(backup), Is.False);
@@ -945,7 +945,7 @@ public sealed class LocalGenerationWorkflowTests
             using (var transaction = new OutputTransaction(output, logger, Move))
             {
                 await transaction.StageAsync("sample", new ConversionArtifact(TargetPlatform.Android, "new", "unused"), CancellationToken.None);
-                if (publicationFails) Assert.ThrowsAsync<IOException>(() => transaction.CommitAsync());
+                if (publicationFails) await Assert.ThrowsAsync<IOException>(() => transaction.CommitAsync());
                 else await transaction.CommitAsync();
             }
 
@@ -1039,7 +1039,7 @@ public sealed class LocalGenerationWorkflowTests
         }
         using var transaction = new OutputTransaction(output, NullLogger<LocalGenerationWorkflow>.Instance, Move);
         await transaction.StageAsync("sample", new ConversionArtifact(TargetPlatform.Android, "new", "unused"), CancellationToken.None);
-        Assert.ThrowsAsync<DirectoryNotFoundException>(() => transaction.CommitAsync());
+        await Assert.ThrowsAsync<DirectoryNotFoundException>(() => transaction.CommitAsync());
         Assert.That(File.ReadAllText(System.IO.Path.Combine(output, "old.txt")), Is.EqualTo("old"));
         Assert.That(Directory.GetDirectories(temporaryDirectory), Is.EqualTo(new[] { output }));
     }

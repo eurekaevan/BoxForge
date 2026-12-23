@@ -1436,12 +1436,12 @@ public sealed class ProfileConfigurationTests
         using var ordinary = CreateProvider(null);
         var customEngine = custom.GetRequiredService<IBoxForgeEngine>();
         var ordinaryEngine = ordinary.GetRequiredService<IBoxForgeEngine>();
-        var reserved = Assert.ThrowsAsync<BoxForgePlatformConversionException>(() => customEngine.ConvertAsync(
-            new ConversionRequest("reserved", Yaml("Provider US"), [TargetPlatform.Linux])))!;
+        var reserved = (await Assert.ThrowsAsync<BoxForgePlatformConversionException>(() => customEngine.ConvertAsync(
+            new ConversionRequest("reserved", Yaml("Provider US"), [TargetPlatform.Linux]))))!;
         Assert.That(reserved.Platform, Is.EqualTo(TargetPlatform.Linux));
         Assert.That(reserved.InnerException, Is.TypeOf<ConfigValidationException>());
         Assert.That(reserved.Diagnostics.Single().Code, Is.EqualTo("IR009"));
-        Assert.DoesNotThrowAsync(() => ordinaryEngine.ConvertAsync(
+        await Assert.DoesNotThrowAsync(() => ordinaryEngine.ConvertAsync(
             new ConversionRequest("ordinary", Yaml("Provider US"), [TargetPlatform.Linux])));
         var request = new ConversionRequest("same", Yaml("US01", "US02"), [TargetPlatform.Linux]);
         var customBundle = await customEngine.ConvertAsync(request);
@@ -1468,8 +1468,8 @@ public sealed class ProfileConfigurationTests
         };
         using var provider = CreateProvider(null);
         var engine = provider.GetRequiredService<IBoxForgeEngine>();
-        var reserved = Assert.ThrowsAsync<BoxForgePlatformConversionException>(() => engine.ConvertAsync(
-            new ConversionRequest("reserved", Yaml("Request US"), [TargetPlatform.Linux]) { Profile = overlay }))!;
+        var reserved = (await Assert.ThrowsAsync<BoxForgePlatformConversionException>(() => engine.ConvertAsync(
+            new ConversionRequest("reserved", Yaml("Request US"), [TargetPlatform.Linux]) { Profile = overlay })))!;
         Assert.That(reserved.Platform, Is.EqualTo(TargetPlatform.Linux));
         Assert.That(reserved.InnerException, Is.TypeOf<ConfigValidationException>());
         Assert.That(reserved.Diagnostics.Single().Code, Is.EqualTo("IR009"));
@@ -1478,19 +1478,19 @@ public sealed class ProfileConfigurationTests
         using var ordinary = JsonDocument.Parse((await engine.ConvertAsync(request)).Artifacts.Single().Content);
         Assert.That(custom.RootElement.GetProperty("outbounds").EnumerateArray().Any(item => item.GetProperty("tag").GetString() == "Request US"), Is.True);
         Assert.That(ordinary.RootElement.GetProperty("outbounds").EnumerateArray().Any(item => item.GetProperty("tag").GetString() == "Request US"), Is.False);
-        Assert.DoesNotThrowAsync(() => engine.ConvertAsync(new ConversionRequest("host", Yaml("Request US"), [TargetPlatform.Linux])));
-        Assert.DoesNotThrowAsync(() => engine.ConvertAsync(new ConversionRequest("other-platform", Yaml("Request US"), [TargetPlatform.Windows])
+        await Assert.DoesNotThrowAsync(() => engine.ConvertAsync(new ConversionRequest("host", Yaml("Request US"), [TargetPlatform.Linux])));
+        await Assert.DoesNotThrowAsync(() => engine.ConvertAsync(new ConversionRequest("other-platform", Yaml("Request US"), [TargetPlatform.Windows])
         { Profile = overlay }));
         Assert.That(host.Resolve(TargetPlatform.Linux).Regions.Single(region => region.Id == "us").DisplayName, Is.Not.EqualTo("Request US"));
     }
 
     [Test]
-    public void RegexTimeoutFailsConversionInsteadOfReturningPartialOutput()
+    public async Task RegexTimeoutFailsConversionInsteadOfReturningPartialOutput()
     {
         var profile = ReplaceEntity("route", "regions", "us", new JsonObject { ["pattern"] = "(a+)+$" });
         using var provider = new ServiceCollection().AddLogging().AddBoxForgeCore(new ConfigurationBuilder().Build())
             .AddSingleton(profile).BuildServiceProvider();
-        Assert.ThrowsAsync<BoxForgePlatformConversionException>(() => provider.GetRequiredService<IBoxForgeEngine>().ConvertAsync(
+        await Assert.ThrowsAsync<BoxForgePlatformConversionException>(() => provider.GetRequiredService<IBoxForgeEngine>().ConvertAsync(
             new ConversionRequest("timeout", Yaml(new string('a', 20_000) + "!"), [TargetPlatform.Linux])));
     }
 

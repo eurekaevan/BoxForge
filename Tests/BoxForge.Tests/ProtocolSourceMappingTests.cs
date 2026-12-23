@@ -73,11 +73,11 @@ public sealed class ProtocolSourceMappingTests
                      outbound.GetProperty("type").GetString() is "selector" or "urltest"))
         {
             string[] members = group.GetProperty("outbounds").EnumerateArray().Select(value => value.GetString()!).ToArray();
-            Assert.That(members, Is.All.Matches<string>(outbounds.ContainsKey));
+            Assert.That(members, Is.SubsetOf(outbounds.Keys));
             if (group.TryGetProperty("default", out JsonElement selected))
                 Assert.That(members, Does.Contain(selected.GetString()));
             if (group.GetProperty("type").GetString() == "urltest")
-                Assert.That(members, Is.All.Matches<string>(tag => outbounds[tag].GetProperty("type").GetString()
+                Assert.That(members, Is.All.Matches<string>(tag => tag is not null && outbounds[tag].GetProperty("type").GetString()
                     is "shadowsocks" or "vless" or "trojan" or "hysteria2" or "anytls" or "tuic"));
         }
         JsonElement tun = config.GetProperty("inbounds").EnumerateArray().Single(inbound => inbound.GetProperty("type").GetString() == "tun");

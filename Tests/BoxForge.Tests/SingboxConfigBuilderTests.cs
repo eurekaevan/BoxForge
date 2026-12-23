@@ -1059,7 +1059,7 @@ public sealed class SingboxConfigBuilderTests
             }
             Assert.That(
                 urlTests.SelectMany(urlTest => urlTest.Outbounds),
-                Is.All.Matches<string>(leafTags.Contains));
+                Is.SubsetOf(leafTags));
             Assert.That(
                 serializedUrlTests.All(outbound =>
                     outbound.GetProperty("url").GetString() == "https://www.gstatic.com/generate_204"
